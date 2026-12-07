@@ -1,199 +1,121 @@
-# Year in 365 Seconds
+# YearRecap v2 — Tu año en video 🎬
 
-Automatically generate a video recap of your 2025 year, with each day represented by 1-1.5 seconds of photos or videos.
-
-## Features
-
-- 📅 **Smart date detection** - Compares filename vs metadata, chooses most reliable
-- 💾 **Intelligent caching** - Reuses processed clips for instant regeneration
-- 🔄 **Resume capability** - Continue from where you left off after interruption
-- 🎨 **Date validation UI** - Review and correct dates with visual interface
-- 🎬 **Ken Burns effects** on static photos for cinematic feel
-- 📊 **Visual calendar reports** showing coverage
-- 🎥 **Smart video processing** with random clip extraction
-- 🎞️ **Month separators** with elegant transitions (in Spanish)
-- 📦 **All media types supported**: JPG, PNG, HEIC, GIF, MP4, MOV
-- 🎵 **Audio soundtrack** - Add music from YouTube with crossfades between months
-
-## Quick Start
-
-### Prerequisites
-
-1. **Install FFmpeg** - [Download here](https://ffmpeg.org/download.html)
-   - Verify installation: `ffmpeg -version`
-
-2. **Install Python dependencies**:
-   ```powershell
-   pip install -r requirements.txt
-   ```
-
-### Usage
-
-#### One Command to Rule Them All 🎬
-
-Simply run:
-
-```powershell
-python generate_recap_optimized.py
-```
-
-This single command will:
-1. ✅ Scan your media folder and detect new/changed files (incremental)
-2. ✅ Assign files to days based on smart date detection
-3. ✅ Generate the complete video with Ken Burns effects and date captions
-4. ✅ Cache processed clips for faster regeneration
-5. ✅ Save checkpoint to resume if interrupted (Ctrl+C, power loss)
-
-**Output:**
-- `output/2025_recap.mp4` - Your final video (silent)
-- `output/2025_recap_with_audio.mp4` - Your final video with music!
-- `output/month_XX_Month.mp4` - Individual monthly videos
-- `report_visual.txt` - Calendar showing coverage
-- `report_detailed.csv` - Spreadsheet with all assignments
-
-#### Features
-
-- **Smart Caching**: Unchanged files reuse processed clips (instant)
-- **Resume Capability**: Interrupted? Just run again to continue
-- **Date Validation UI**: Run `python media_validator_app.py` to review/correct dates
-
-#### Advanced: Run Steps Separately (Optional)
-
-If you want to run the steps manually:
-
-**Step 1: Assign Media to Days**
-```powershell
-python assign_media.py
-```
-
-**Step 2: Generate Video**
-```powershell
-python generate_video.py
-```
-
-## Configuration
-
-Edit `config.py` to customize:
-
-- **Video settings**: Resolution, quality, FPS
-- **Durations**: Photo (1s), Video (1.5s), GIF (1.5s max)
-- **Ken Burns effect**: Zoom range, easing
-- **Month separators**: Colors, fonts, duration
-
-## Project Structure
-
-```
-yearrecap/
-├── Recap 2025/              # 📁 INPUT: Your media files go here
-├── output/                  # 📁 OUTPUT: Final videos
-│   ├── month_01_Enero.mp4
-│   ├── month_02_Febrero.mp4
-│   ├── 2025_recap.mp4           # Your final video (silent)
-│   └── 2025_recap_with_audio.mp4 # Your final video with music
-├── audio/                   # 📁 AUDIO: Downloaded MP3s for soundtrack
-├── processed/               # 📁 CACHE: Processed clips (kept for speed)
-├── templates/               # 📁 UI templates (for date validator)
-├── utils_and_tests/         # 📁 Test scripts and deprecated utilities
-│   ├── test_*.py           # Test scripts
-│   └── generate_*.py       # Old/deprecated scripts
-├── generate_recap_optimized.py  # ⭐ MAIN SCRIPT - Run this!
-├── download_audio.py        # 🎵 Download audio from YouTube
-├── add_audio_to_recap.py    # 🎵 Add soundtrack to video
-├── media_validator_app.py   # 🎨 UI to review/correct dates
-├── assign_media.py          # Core: Media assignment
-├── generate_optimized.py    # Core: Video generation
-├── generate_video.py        # Core: Video processing
-├── checkpoint.py            # Core: Resume functionality
-├── incremental_scan.py      # Core: Change detection
-├── config.py                # 🔧 Configuration
-├── utils.py                 # 🔧 Helper functions
-├── requirements.txt         # 📦 Python dependencies
-├── urls.txt                 # 🎵 YouTube URLs for audio (one per month)
-├── media_assignment.json    # 📄 Date assignments
-└── checkpoint.json          # 📄 Resume state
-```
-
-## Media Files
-
-Place all your 2025 photos and videos in the `Recap 2025/` folder. Supported formats:
-
-- **Images**: JPG, PNG, HEIC (Apple), GIF
-- **Videos**: MP4, MOV, AVI, MKV
-
-The script will:
-1. Extract dates from EXIF metadata
-2. Parse dates from filenames (e.g., `20250102_161334.jpg`)
-3. Fall back to file modification date
-
-## Duration Logic
-
-- **Photos**: 1 second each (with Ken Burns zoom effect)
-- **Videos**: 1.5 seconds each (random clip extracted)
-- **GIFs**: Respects animation, max 1.5 seconds
-- **Multiple media per day**: All included, in chronological order
-
-## Tips
-
-- **Check coverage**: Review `report_visual.txt` to see which days need media
-- **Quality**: Higher resolution originals = better final video
-- **Testing**: The final video will be 6-10 minutes for ~250 days of coverage
-- **Re-run anytime**: Safe to run scripts multiple times
-
-## Troubleshooting
-
-**"FFmpeg not found"**
-- Install FFmpeg and ensure it's in your system PATH
-
-**"pillow-heif not found" or HEIC errors**
-- Run: `pip install pillow-heif`
-
-**Wrong year assigned**
-- Check that EXIF dates are correct
-- Script uses filename dates as priority
-
-**Video too short/long**
-- Adjust `PHOTO_DURATION` and `VIDEO_DURATION` in `config.py`
-
-## Adding Audio Soundtrack 🎵
-
-After generating your video, you can add a music soundtrack with a different song for each month:
-
-### Step 1: Choose Your Songs
-
-Edit `urls.txt` and add 12 YouTube URLs (one per line, one per month):
-
-```
-https://www.youtube.com/watch?v=SONG_FOR_JANUARY
-https://www.youtube.com/watch?v=SONG_FOR_FEBRUARY
-... (12 URLs total)
-```
-
-### Step 2: Download Audio
-
-**Prerequisite**: Install yt-dlp:
-```bash
-pip install yt-dlp
-```
-
-Then download the audio:
-```bash
-python download_audio.py
-```
-
-This downloads each URL as `01.mp3`, `02.mp3`, ... `12.mp3` in the `audio/` folder.
-
-### Step 3: Add Audio to Video
-
-```bash
-python add_audio_to_recap.py
-```
-
-This will:
-- Extract a random segment from each month's MP3 matching the video duration
-- Apply crossfades between monthly segments
-- Add fade in/out at the beginning and end
-- Create `output/2025_recap_with_audio.mp4`
+Genera automáticamente un video conmemorativo de todo tu año a partir de tus fotos y videos (JPG, PNG, HEIC, WebP, GIF, MP4, MOV, MKV), ordenado cronológicamente por mes, con música sincronizada y una interfaz web para revisar y afinar recuerdos.
 
 ---
 
-Enjoy your 2025 video recap! 🎉
+## Novedades en v2
+
+- **Multi-año aislado (`recaps/<año>/`)**: cada año vive en su propia carpeta con su `input/`, `audio/`, `cache/`, `output/` y `config.json`, sin mezclar ni sobreescribir años anteriores.
+- **Mucho más rápido y mejor calidad**:
+  - Procesamiento en **un solo pase** por clip (se acabaron las 4–5 re-codificaciones en cadena).
+  - **Render paralelo** con múltiples workers (`--workers`).
+  - **Concatenación instantánea sin pérdida (`-c copy`)** para videos mensuales y el video anual.
+  - **Aceleración por GPU en Linux y Windows** (`NVENC`, `VAAPI`, `QSV`, `AMF`) con detección automática y fallback seguro a CPU (`libx264`).
+- **Estética renovada**:
+  - **Fondo difuminado (blur)** para fotos y videos verticales en lugar de barras negras (configurable a `black`).
+  - **Ken Burns suavizado** con oversampling (1.5x) y curva real `ease_in_out`.
+  - **Intro y Outro del año** con estadísticas opcionales (`X días · Y recuerdos`) y separadores de mes con degradado oscuro.
+- **Audio inteligente**:
+  - Conserva opcionalmente el **audio original de tus videos** y aplica **ducking automático (`sidechaincompress`)** para bajar suavemente la música cuando alguien habla o se ríe en un video.
+  - Alinea automáticamente la música con la Intro y el Outro, y maneja meses vacíos o canciones más cortas (loop automático).
+- **Escaneo incremental seguro**: preserva siempre tus cambios manuales de fecha, orden, exclusiones y tiempos de inicio aunque agregues o borres archivos.
+- **Validador Web mejorado**: modo oscuro, estadísticas en vivo, calendario anual clickeable, filtro de fechas dudosas (`file_mtime`), botón para **excluir/restaurar** clips sin borrarlos del disco, rotación EXIF en previews `.heic`, y selector del **segundo exacto** en videos (`⏱ Usar actual`).
+
+---
+
+## Instalación (Linux / Windows)
+
+1. **Instala FFmpeg**:
+   - Ubuntu / Debian: `sudo apt update && sudo apt install ffmpeg`
+   - Arch Linux: `sudo pacman -S ffmpeg`
+   - Windows: `winget install Gyan.FFmpeg`
+
+2. **Crea tu entorno virtual e instala dependencias**:
+   ```bash
+   python3 -m venv venv
+   source venv/bin/activate      # En Windows: .\venv\Scripts\activate
+   pip install -r requirements.txt
+   ```
+
+3. **Verifica tu entorno (GPU, FFmpeg, fuentes, yt-dlp)**:
+   ```bash
+   python recap.py doctor
+   ```
+
+---
+
+## Flujo de uso paso a paso (ejemplo 2026)
+
+### 1. Inicializa el workspace del año
+```bash
+python recap.py init --year 2026
+```
+Esto crea `recaps/2026/` con:
+- `input/` → copia aquí todas tus fotos y videos de 2026 (soporta subcarpetas).
+- `audio/` → guarda aquí tus canciones `01.mp3` .. `12.mp3` (o usa `urls.txt`).
+- `config.json` → personaliza duraciones, textos de intro/outro, fondo `blur`/`black`, modo de audio, etc.
+
+### 2. Escanea tus recuerdos
+```bash
+python recap.py scan --year 2026
+```
+Genera `media_assignment.json`, el calendario visual `report_visual.txt` y `report_detailed.csv`.
+Si agregas más fotos después, puedes volver a correr `scan` sin miedo: **nunca sobreescribe** tus ajustes manuales.
+
+### 3. Revisa y afina en el Validador Web
+```bash
+python recap.py validate --year 2026
+```
+Abre `http://127.0.0.1:5000` (usa `--host 0.0.0.0` si quieres abrirlo desde otra compu/celular en tu red local).
+Al darle **Guardar Cambios**, solo se invalidan los meses que realmente modificaste.
+
+### 4. Genera el video
+```bash
+# Generar todo (o reanudar donde se quedó)
+python recap.py build --year 2026
+
+# Regenerar solo meses específicos (ej. Julio y Noviembre)
+python recap.py build --year 2026 --months 7 11
+
+# Forzar CPU o GPU específica en Linux
+python recap.py build --year 2026 --encoder nvenc   # o vaapi / cpu
+```
+
+### 5. Descarga y mezcla la música mensual
+Agrega hasta 12 URLs de YouTube (Enero a Diciembre) en `recaps/2026/urls.txt` y ejecuta:
+```bash
+python recap.py download-audio --year 2026
+python recap.py audio --year 2026 --mix duck
+```
+Modos de `--mix`:
+- `duck` *(default)*: la música baja automáticamente cuando un clip de video tiene audio real.
+- `blend`: mezcla ambos audios a volumen constante.
+- `music_only`: solo música de fondo.
+
+### Todo en un solo comando
+```bash
+python recap.py run --year 2026
+```
+
+---
+
+## Personalización (`recaps/2026/config.json`)
+
+Al correr `init`, se genera `recaps/2026/config.json` con todos los parámetros ajustables:
+- `background_mode`: `"blur"` o `"black"`
+- `ken_burns_enabled`, `ken_burns_zoom_min`, `ken_burns_zoom_max`, `ken_burns_easing` (`"ease_in_out"` o `"linear"`)
+- `photo_duration` (`0.8`), `video_duration` (`1.25`), `gif_max_duration` (`1.25`), `month_separator_duration` (`1.0`), `fade_duration` (`0.3`)
+- `intro_enabled`, `intro_title`, `intro_subtitle`, `outro_enabled`, `outro_title`, `outro_subtitle`
+- `preserve_video_audio`, `audio_mix_mode` (`"duck"` | `"blend"` | `"music_only"`), `music_volume`, `video_audio_volume`
+- `video_encoder` (`"auto"` | `"cpu"` | `"nvenc"` | `"vaapi"` | `"qsv"` | `"amf"`), `max_workers`
+
+Cualquier cambio visual invalida automáticamente el caché necesario en la siguiente corrida.
+
+---
+
+## Tests
+
+```bash
+pytest -v
+```

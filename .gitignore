@@ -1,84 +1,62 @@
-# Year Recap - Git Ignore File
-# Ignore all media files and generated content
+# YearRecap — Git Ignore File
+# Ignore all personal media, per-year workspaces, and generated outputs
 
 # ============================================
-# MEDIA AND INPUT FILES
+# PER-YEAR WORKSPACES (v2)
 # ============================================
-# Your media files - the whole input folder
+recaps/
+
+# ============================================
+# LEGACY 2025 MEDIA & OUTPUTS (v1)
+# ============================================
 Recap 2025/
 Recap 2025 General/
-
-# ============================================
-# GENERATED OUTPUT
-# ============================================
-# All generated videos
 output/
-*.mp4
-month_*.mp4
-2025_recap.mp4
-2025_recap_with_audio.mp4
-audio
-*.mp3
-
-# Processed clips cache
+output_video_only*/
 processed/
-
-# Temporary files
+processed_video_only*/
 temp/
+temp_video_only*/
+test_processed/
+test_temp/
+audio/
+*.mp4
+*.mp3
+*.m4a
+month_*.mp4
+*_recap.mp4
+*_recap_with_audio.mp4
 
 # ============================================
 # DATA AND STATE FILES
 # ============================================
-# Media assignments (contains personal file paths)
 media_assignment.json
 media_assignment.json.bak
 media_scan_cache.json
-
-# Checkpoint data
 checkpoint.json
-
-# Reports (may contain personal info)
 report_visual.txt
 report_detailed.csv
 
 # ============================================
 # PYTHON
 # ============================================
-# Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
 *$py.class
-
-# Virtual environments
+.pytest_cache/
 venv/
 env/
 ENV/
 .venv/
 
 # ============================================
-# IDEs AND EDITORS
+# IDEs, OS & LOGS
 # ============================================
-# VS Code
 .vscode/
 *.code-workspace
-
-# PyCharm
 .idea/
-
-# ============================================
-# OS FILES
-# ============================================
-# Windows
 Thumbs.db
 Desktop.ini
-
-# macOS
 .DS_Store
-.AppleDouble
-.LSOverride
-
-# ============================================
-# LOGS
-# ============================================
 *.log
 logs/

@@ -118,6 +118,58 @@ class TestVideoPipeline(unittest.TestCase):
         self.assertTrue(line.startswith("file '"))
         self.assertIn(r"'\''", line)
 
+    def test_empty_month_removes_stale_video_and_failed_clip_does_not_mark_complete(self):
+        import json
+        from unittest.mock import patch
+        from yearrecap.checkpoint import CheckpointManager
+
+        with TemporaryDirectory() as tmp:
+            cfg = RecapConfig(year=2026, project_root=Path(tmp), intro_enabled=False, outro_enabled=False)
+            cfg.ensure_workspace()
+
+            # Create a stale video for month 2 (which now has ONLY an excluded clip)
+            stale_feb = cfg.month_video_file(2)
+            stale_feb.write_bytes(b"stale-feb-video")
+            cp = CheckpointManager(cfg.checkpoint_file)
+            cp.mark_month_complete(2)
+
+            assignments = {
+                "2026-01-10": [
+                    {"filepath": "ok.jpg", "filename": "ok.jpg", "type": "image", "date": "2026-01-10T10:00:00", "excluded": False},
+                    {"filepath": "bad.jpg", "filename": "bad.jpg", "type": "image", "date": "2026-01-10T11:00:00", "excluded": False},
+                ],
+                "2026-02-14": [
+                    {"filepath": "excl.jpg", "filename": "excl.jpg", "type": "image", "date": "2026-02-14T10:00:00", "excluded": True},
+                ],
+            }
+            cfg.assignment_file.write_text(json.dumps(assignments), encoding="utf-8")
+            gen = VideoGenerator(cfg, encoder=build_encoder_profile("libx264"))
+
+            fake_clip = cfg.cache_dir / "fake_clip.mp4"
+            fake_clip.write_bytes(b"clip")
+            fake_sep = cfg.cache_dir / "fake_sep.mp4"
+            fake_sep.write_bytes(b"sep")
+
+            def fake_render_media(item, date_str):
+                return fake_clip if item["filename"] == "ok.jpg" else None
+
+            def fake_concat(clips, out_path):
+                out_path.write_bytes(b"concat")
+                return out_path
+
+            with patch.object(gen, "render_title_card", return_value=fake_sep), \
+                 patch.object(gen, "render_media_clip", side_effect=fake_render_media), \
+                 patch.object(gen, "concatenate_clips", side_effect=fake_concat):
+                gen.build_year()
+
+            # Stale February video MUST be deleted so audio.py won't measure it!
+            self.assertFalse(stale_feb.exists())
+            cp_after = CheckpointManager(cfg.checkpoint_file)
+            self.assertFalse(cp_after.is_month_complete(2))
+            # January had 1 failed clip ("bad.jpg"), so it MUST NOT be marked complete!
+            self.assertFalse(cp_after.is_month_complete(1))
+            self.assertFalse(cp_after.data["completed"])
+
 
 if __name__ == "__main__":
     unittest.main()

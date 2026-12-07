@@ -30,6 +30,16 @@ from .config import MONTH_NAMES, RecapConfig
 SUPPORTED_AUDIO_EXTS = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".aac"}
 
 
+def has_any_audio_files(audio_dir: Path) -> bool:
+    """Return True if audio_dir contains at least one supported audio file."""
+    if not audio_dir.exists():
+        return False
+    return any(
+        p.is_file() and p.suffix.lower() in SUPPORTED_AUDIO_EXTS
+        for p in audio_dir.iterdir()
+    )
+
+
 def create_urls_template(urls_file: Path) -> Path:
     """Create a commented urls.txt template if it does not exist."""
     urls_file.parent.mkdir(parents=True, exist_ok=True)
@@ -367,6 +377,32 @@ def extract_audio_segment(
         raise RuntimeError(f"Error extrayendo audio {input_audio.name}: {res.stderr.strip()[:400]}")
 
 
+def generate_silent_audio_segment(
+    output_audio: Path,
+    duration: float,
+    sample_rate: int = 48000,
+    ffmpeg_bin: str = "ffmpeg",
+) -> None:
+    """Generate a silent AAC segment so months without a song never desync subsequent months."""
+    cmd = [
+        ffmpeg_bin,
+        "-hide_banner",
+        "-loglevel", "error",
+        "-y",
+        "-f", "lavfi",
+        "-t", f"{duration:.3f}",
+        "-i", f"anullsrc=channel_layout=stereo:sample_rate={sample_rate}",
+        "-c:a", "aac",
+        "-ar", str(sample_rate),
+        "-ac", "2",
+        "-b:a", "256k",
+        str(output_audio),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"Error generando segmento silencioso: {res.stderr.strip()[:400]}")
+
+
 def add_audio_to_recap(
     config: RecapConfig,
     ffmpeg_bin: str = "ffmpeg",
@@ -404,31 +440,45 @@ def add_audio_to_recap(
         crossfade=config.audio_crossfade,
     )
 
-    # 2. Extract segments for each month that has an audio file
-    segments: List[Path] = []
-    expected_total = 0.0
-    for month, target_dur, extract_dur in plan:
-        audio_file = find_month_audio_file(month, config.audio_dir)
-        if not audio_file:
-            logging.warning(f"⚠️ Sin archivo de audio para {MONTH_NAMES[month - 1]} ({month:02d}.mp3) en {config.audio_dir}")
-            continue
-        seg_out = temp_audio_dir / f"seg_{month:02d}.m4a"
-        extract_audio_segment(
-            audio_file,
-            seg_out,
-            extract_dur,
-            seed=config.random_seed + month * 100,
-            sample_rate=config.audio_sample_rate,
-            ffmpeg_bin=ffmpeg_bin,
-            ffprobe_bin=ffprobe_bin,
-        )
-        segments.append(seg_out)
-        expected_total += target_dur
-
-    if not segments:
+    # 2. Extract segments for every present month (inserting silence if a month lacks a song
+    #    so subsequent months stay strictly aligned with their month separators)
+    matched_audio: Dict[int, Optional[Path]] = {
+        month: find_month_audio_file(month, config.audio_dir)
+        for month, _, _ in plan
+    }
+    if not any(matched_audio.values()):
         raise FileNotFoundError(
             f"No se encontraron archivos de audio (01.mp3..12.mp3) en {config.audio_dir}."
         )
+
+    segments: List[Path] = []
+    expected_total = 0.0
+    for month, target_dur, extract_dur in plan:
+        audio_file = matched_audio[month]
+        seg_out = temp_audio_dir / f"seg_{month:02d}.m4a"
+        if audio_file is None:
+            logging.warning(
+                f"⚠️ Sin archivo de audio para {MONTH_NAMES[month - 1]} ({month:02d}.mp3) en {config.audio_dir} — "
+                f"insertando {extract_dur:.1f}s de silencio para mantener la sincronía."
+            )
+            generate_silent_audio_segment(
+                seg_out,
+                extract_dur,
+                sample_rate=config.audio_sample_rate,
+                ffmpeg_bin=ffmpeg_bin,
+            )
+        else:
+            extract_audio_segment(
+                audio_file,
+                seg_out,
+                extract_dur,
+                seed=config.random_seed + month * 100,
+                sample_rate=config.audio_sample_rate,
+                ffmpeg_bin=ffmpeg_bin,
+                ffprobe_bin=ffprobe_bin,
+            )
+        segments.append(seg_out)
+        expected_total += target_dur
 
     # 3. Crossfade + global fade in/out
     soundtrack = temp_audio_dir / "soundtrack.m4a"

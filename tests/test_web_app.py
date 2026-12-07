@@ -91,6 +91,26 @@ class TestWebValidatorApp(unittest.TestCase):
             self.assertFalse(cp_reloaded.is_month_complete(3))
             self.assertTrue(cp_reloaded.is_month_complete(4))
 
+    def test_pin_protection_enforces_basic_auth(self):
+        import base64
+
+        with TemporaryDirectory() as tmp:
+            cfg = RecapConfig(year=2026, project_root=Path(tmp))
+            cfg.ensure_workspace()
+            app = create_app(cfg, pin="secret-2026")
+            client = app.test_client()
+
+            # No auth -> 401
+            self.assertEqual(client.get("/api/data").status_code, 401)
+
+            # Wrong PIN -> 401
+            bad_hdr = {"Authorization": "Basic " + base64.b64encode(b"user:wrong").decode()}
+            self.assertEqual(client.get("/api/data", headers=bad_hdr).status_code, 401)
+
+            # Correct PIN -> 200
+            ok_hdr = {"Authorization": "Basic " + base64.b64encode(b":secret-2026").decode()}
+            self.assertEqual(client.get("/api/data", headers=ok_hdr).status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -161,6 +161,10 @@ class RecapConfig:
         return self.workspace_dir / "checkpoint.json"
 
     @property
+    def scan_cache_file(self) -> Path:
+        return self.workspace_dir / "scan_cache.json"
+
+    @property
     def report_visual_file(self) -> Path:
         return self.workspace_dir / "report_visual.txt"
 
@@ -230,6 +234,23 @@ class RecapConfig:
             "vaudio": self.preserve_video_audio,
             "vvol": self.video_audio_volume,
             "seed": self.random_seed,
+        }
+        raw = json.dumps(payload, sort_keys=True).encode("utf-8")
+        return hashlib.sha1(raw).hexdigest()[:10]
+
+    def month_fingerprint(self, encoder_name: str = "libx264") -> str:
+        """
+        Hash used for monthly checkpoint invalidation.
+        Includes month separator settings so changing separator duration, fade,
+        font size, or show_year regenerates monthly videos without invalidating
+        individual cached photo/video clips.
+        """
+        payload = {
+            "clip_fp": self.render_fingerprint(encoder_name),
+            "sep_dur": self.month_separator_duration,
+            "fade": self.fade_duration,
+            "sep_fs": self.month_separator_font_size,
+            "sep_yr": self.month_separator_show_year,
         }
         raw = json.dumps(payload, sort_keys=True).encode("utf-8")
         return hashlib.sha1(raw).hexdigest()[:10]

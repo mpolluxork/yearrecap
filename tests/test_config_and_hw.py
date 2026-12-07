@@ -39,6 +39,18 @@ class TestConfigAndHardware(unittest.TestCase):
             self.assertNotEqual(c1.render_fingerprint("libx264"), c2.render_fingerprint("libx264"))
             self.assertNotEqual(c1.render_fingerprint("libx264"), c1.render_fingerprint("h264_nvenc"))
 
+    def test_month_fingerprint_tracks_separator_changes_without_busting_clip_cache(self):
+        with TemporaryDirectory() as tmp:
+            c1 = RecapConfig(year=2026, project_root=Path(tmp), month_separator_duration=1.0, fade_duration=0.3)
+            c2 = RecapConfig(year=2026, project_root=Path(tmp), month_separator_duration=2.5, fade_duration=0.3)
+            c3 = RecapConfig(year=2026, project_root=Path(tmp), month_separator_show_year=False)
+            # Clip cache fingerprint stays identical (don't re-render 400 clips)
+            self.assertEqual(c1.render_fingerprint("libx264"), c2.render_fingerprint("libx264"))
+            self.assertEqual(c1.render_fingerprint("libx264"), c3.render_fingerprint("libx264"))
+            # Month fingerprint changes so monthly videos regenerate with new separators
+            self.assertNotEqual(c1.month_fingerprint("libx264"), c2.month_fingerprint("libx264"))
+            self.assertNotEqual(c1.month_fingerprint("libx264"), c3.month_fingerprint("libx264"))
+
     def test_encoder_profiles(self):
         vaapi = build_encoder_profile("h264_vaapi", crf=22, vaapi_device="/dev/dri/renderD128")
         self.assertTrue(vaapi.is_hardware)

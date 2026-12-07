@@ -346,6 +346,30 @@ def _month_from_date_key(date_key: str) -> Optional[int]:
         return None
 
 
+def _file_signature(path: Path) -> str:
+    st = path.stat()
+    return f"{st.st_size}_{st.st_mtime_ns}"
+
+
+def _load_scan_cache(cache_file: Path) -> Dict[str, Dict[str, Any]]:
+    if not cache_file.exists():
+        return {}
+    try:
+        with open(cache_file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_scan_cache(cache: Dict[str, Dict[str, Any]], cache_file: Path) -> None:
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = cache_file.with_suffix(".json.tmp")
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(cache, f, indent=2, ensure_ascii=False)
+    os.replace(tmp_path, cache_file)
+
+
 def sync_assignments(
     config: RecapConfig,
     force_rescan: bool = False,
@@ -367,6 +391,7 @@ def sync_assignments(
     }
 
     existing = {} if force_rescan else load_assignments(config.assignment_file)
+    scan_cache = {} if force_rescan else _load_scan_cache(config.scan_cache_file)
 
     merged: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     known_relpaths: Set[str] = set()
@@ -394,8 +419,20 @@ def sync_assignments(
                 if m:
                     summary.affected_months.add(m)
 
-    # 2. Detect dates for brand-new files in parallel
-    new_relpaths = [rel for rel in sorted(disk_by_rel.keys()) if rel not in known_relpaths]
+    # 2. Filter out unchanged wrong-year files via scan_cache (avoids repeated ffprobe/EXIF)
+    unassigned_relpaths = [rel for rel in sorted(disk_by_rel.keys()) if rel not in known_relpaths]
+    new_relpaths: List[str] = []
+    sigs_by_rel: Dict[str, str] = {}
+
+    for rel in unassigned_relpaths:
+        sig = _file_signature(disk_by_rel[rel])
+        sigs_by_rel[rel] = sig
+        cached = scan_cache.get(rel)
+        if cached and cached.get("sig") == sig and cached.get("year") != config.year:
+            summary.skipped_wrong_year += 1
+            continue
+        new_relpaths.append(rel)
+
     source_counts: Dict[str, int] = defaultdict(int)
 
     def _inspect(rel: str) -> Tuple[str, Path, Optional[datetime], str]:
@@ -416,6 +453,7 @@ def sync_assignments(
         for rel, abs_path, dt, src in results:
             if dt is None:
                 continue
+            scan_cache[rel] = {"sig": sigs_by_rel[rel], "year": dt.year}
             if dt.year != config.year:
                 summary.skipped_wrong_year += 1
                 logging.debug(f"Omitido {abs_path.name} (año {dt.year} != {config.year})")
@@ -442,6 +480,10 @@ def sync_assignments(
         # Sort only days that received new files (preserve manual order on untouched days!)
         for date_key in touched_dates:
             merged[date_key].sort(key=lambda x: x.get("date", ""))
+
+    # Prune deleted files from scan_cache and persist
+    pruned_cache = {rel: entry for rel, entry in scan_cache.items() if rel in disk_by_rel}
+    _save_scan_cache(pruned_cache, config.scan_cache_file)
 
     # Count all sources across merged assignments
     for items in merged.values():

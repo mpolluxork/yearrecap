@@ -122,6 +122,25 @@ class TestMediaAndReports(unittest.TestCase):
             self.assertIn("RECAP 2028", visual)
             self.assertIn("Febrero 2028", visual)
 
+    def test_wrong_year_files_are_cached_between_scans(self):
+        from unittest.mock import patch
+
+        with TemporaryDirectory() as tmp:
+            cfg = RecapConfig(year=2026, project_root=Path(tmp))
+            cfg.ensure_workspace()
+            old_img = cfg.input_dir / "20240501_120000.jpg"
+            Image.new("RGB", (32, 32), (10, 10, 10)).save(old_img)
+
+            # First scan inspects old_img and records it in scan_cache.json
+            _, s1 = sync_assignments(cfg)
+            self.assertEqual(s1.skipped_wrong_year, 1)
+            self.assertTrue(cfg.scan_cache_file.exists())
+
+            # Second scan MUST skip old_img via cache without calling get_media_date
+            with patch("yearrecap.media.get_media_date", side_effect=AssertionError("Should not re-probe cached wrong-year file!")):
+                _, s2 = sync_assignments(cfg)
+            self.assertEqual(s2.skipped_wrong_year, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

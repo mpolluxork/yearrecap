@@ -3,11 +3,15 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from unittest.mock import MagicMock, patch
+
 from yearrecap.audio import (
+    add_audio_to_recap,
     build_crossfade_command,
     build_merge_audio_video_command,
     compute_segment_durations,
     find_month_audio_file,
+    has_any_audio_files,
 )
 from yearrecap.config import RecapConfig
 
@@ -71,6 +75,57 @@ class TestAudioPipeline(unittest.TestCase):
             )
             self.assertNotIn("-filter_complex", no_orig_cmd)
             self.assertIn("1:a:0", no_orig_cmd)
+
+    def test_has_any_audio_files_ignores_non_audio(self):
+        with TemporaryDirectory() as tmp:
+            ad = Path(tmp)
+            (ad / ".gitkeep").write_text("", encoding="utf-8")
+            (ad / "notas.txt").write_text("hola", encoding="utf-8")
+            self.assertFalse(has_any_audio_files(ad))
+            (ad / "01.mp3").write_bytes(b"mp3")
+            self.assertTrue(has_any_audio_files(ad))
+
+    def test_missing_month_audio_inserts_silence_to_preserve_sync(self):
+        with TemporaryDirectory() as tmp:
+            cfg = RecapConfig(year=2026, project_root=Path(tmp), intro_enabled=False, outro_enabled=False)
+            cfg.ensure_workspace()
+            cfg.final_video_file.write_bytes(b"video")
+            # Videos exist for months 1, 5, 6; audio exists ONLY for 1 and 6 (month 5 missing!)
+            for m in (1, 5, 6):
+                cfg.month_video_file(m).write_bytes(b"mv")
+            (cfg.audio_dir / "01.mp3").write_bytes(b"a1")
+            (cfg.audio_dir / "06.mp3").write_bytes(b"a6")
+
+            silent_calls = []
+            extracted_calls = []
+
+            def fake_extract(inp, out, dur, **kw):
+                extracted_calls.append((inp.name, out.name, dur))
+                out.write_bytes(b"seg")
+
+            def fake_silent(out, dur, **kw):
+                silent_calls.append((out.name, dur))
+                out.write_bytes(b"sil")
+
+            def fake_run(cmd, **kw):
+                # Touch the output path (last arg) so os.replace succeeds
+                Path(cmd[-1]).write_bytes(b"ok")
+                m = MagicMock()
+                m.returncode = 0
+                m.stderr = ""
+                return m
+
+            with patch("yearrecap.audio.probe_media_duration", return_value=20.0), \
+                 patch("yearrecap.audio.video_has_audio_stream", return_value=True), \
+                 patch("yearrecap.audio.extract_audio_segment", side_effect=fake_extract), \
+                 patch("yearrecap.audio.generate_silent_audio_segment", side_effect=fake_silent), \
+                 patch("subprocess.run", side_effect=fake_run):
+                add_audio_to_recap(cfg)
+
+            self.assertEqual([x[0] for x in extracted_calls], ["01.mp3", "06.mp3"])
+            self.assertEqual(len(silent_calls), 1)
+            self.assertEqual(silent_calls[0][0], "seg_05.m4a")
+            self.assertAlmostEqual(silent_calls[0][1], 20.0 + cfg.audio_crossfade)
 
 
 if __name__ == "__main__":

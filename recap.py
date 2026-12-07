@@ -26,7 +26,12 @@ from pathlib import Path
 from typing import Dict, Any
 
 from yearrecap import __version__
-from yearrecap.audio import add_audio_to_recap, create_urls_template, download_audio_from_urls
+from yearrecap.audio import (
+    add_audio_to_recap,
+    create_urls_template,
+    download_audio_from_urls,
+    has_any_audio_files,
+)
 from yearrecap.checkpoint import CheckpointManager
 from yearrecap.config import RecapConfig, find_system_font, setup_logging
 from yearrecap.hardware import detect_encoder
@@ -141,7 +146,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
 def cmd_validate(args: argparse.Namespace) -> int:
     cfg = _load_cfg(args)
     setup_logging(cfg.log_level)
-    run_validator(cfg, host=args.host, port=args.port, debug=args.debug)
+    run_validator(cfg, host=args.host, port=args.port, debug=args.debug, pin=args.pin)
     return 0
 
 
@@ -194,8 +199,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     """All-in-one: scan -> build -> audio (if audio tracks exist)."""
     cmd_build(args)
     cfg = _load_cfg(args)
-    has_audio_files = cfg.audio_dir.exists() and any(cfg.audio_dir.iterdir())
-    if has_audio_files:
+    if has_any_audio_files(cfg.audio_dir):
         add_audio_to_recap(cfg)
     else:
         print(f"\n💡 Tip: cuando pongas tus audios (01.mp3..12.mp3) en {cfg.audio_dir}, corre:")
@@ -236,6 +240,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_val = sub.add_parser("validate", parents=[common], help="Abrir el Validador Web en el navegador")
     p_val.add_argument("--host", default="127.0.0.1", help="Host de Flask (usa 0.0.0.0 para red local)")
     p_val.add_argument("--port", type=int, default=5000, help="Puerto de Flask")
+    p_val.add_argument("--pin", help="Clave opcional (HTTP Basic Auth) para proteger el acceso en red local")
     p_val.add_argument("--debug", action="store_true", help="Activar modo debug de Flask")
     p_val.set_defaults(func=cmd_validate)
 

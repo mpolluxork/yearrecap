@@ -3,13 +3,14 @@ Upgraded Flask web validator for reviewing dates, ordering, exclusions, and vide
 """
 from __future__ import annotations
 
+import hmac
 import io
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, List, Optional, Set
 
-from flask import Flask, jsonify, render_template, request, send_file
+from flask import Flask, Response, jsonify, render_template, request, send_file
 from PIL import Image, ImageOps
 
 from ..checkpoint import CheckpointManager
@@ -49,11 +50,23 @@ def _detect_changed_months(
     return changed
 
 
-def create_app(config: RecapConfig) -> Flask:
+def create_app(config: RecapConfig, pin: Optional[str] = None) -> Flask:
     """Create a configured Flask app bound to a specific year's RecapConfig."""
     template_dir = Path(__file__).resolve().parent / "templates"
     app = Flask(__name__, template_folder=str(template_dir))
     app.config["RECAP_CONFIG"] = config
+
+    if pin:
+        @app.before_request
+        def _require_pin():
+            auth = request.authorization
+            if auth and auth.password is not None and hmac.compare_digest(auth.password, pin):
+                return None
+            return Response(
+                "Autenticación requerida (deja usuario vacío o cualquiera, y escribe el PIN en contraseña).",
+                401,
+                {"WWW-Authenticate": 'Basic realm="YearRecap"'},
+            )
 
     @app.route("/")
     def index():
@@ -173,11 +186,25 @@ def create_app(config: RecapConfig) -> Flask:
     return app
 
 
-def run_validator(config: RecapConfig, host: str = "127.0.0.1", port: int = 5000, debug: bool = False) -> None:
+def run_validator(
+    config: RecapConfig,
+    host: str = "127.0.0.1",
+    port: int = 5000,
+    debug: bool = False,
+    pin: Optional[str] = None,
+) -> None:
     """Start the local Flask validator server."""
     config.ensure_workspace()
-    app = create_app(config)
+    if host not in ("127.0.0.1", "localhost", "::1") and not pin:
+        logging.warning(
+            "⚠️  Exponiendo el validador en la red (%s) sin --pin. "
+            "Usa `--pin TU_CLAVE` para proteger el acceso en red local.",
+            host,
+        )
+    app = create_app(config, pin=pin)
     print(f"🎨 Validador YearRecap {config.year}")
     print(f"   Workspace: {config.workspace_dir}")
+    if pin:
+        print("   🔒 Protección con PIN activa (HTTP Basic Auth; usuario cualquiera, contraseña = PIN)")
     print(f"   Abre http://{host}:{port} en tu navegador")
     app.run(host=host, port=port, debug=debug)

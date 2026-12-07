@@ -67,7 +67,7 @@ Si agregas más fotos después, puedes volver a correr `scan` sin miedo: **nunca
 ```bash
 python recap.py validate --year 2026
 ```
-Abre `http://127.0.0.1:5000` (usa `--host 0.0.0.0` si quieres abrirlo desde otra compu/celular en tu red local).
+Abre `http://127.0.0.1:5000`. Si lo expones en tu red local con `--host 0.0.0.0`, agrega `--pin TU_CLAVE` para proteger el acceso con contraseña.
 Al darle **Guardar Cambios**, solo se invalidan los meses que realmente modificaste.
 
 ### 4. Genera el video
@@ -119,3 +119,5 @@ Cualquier cambio visual invalida automáticamente el caché necesario en la sigu
 ```bash
 pytest -v
 ```
+
+*(Los scripts históricos de v1 del 2025 se conservan archivados en `attico/`.)*

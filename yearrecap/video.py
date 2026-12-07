@@ -83,6 +83,15 @@ class VideoProbeInfo:
         return (self.width / self.height) if self.height > 0 else (16.0 / 9.0)
 
 
+@dataclass
+class MonthBuildResult:
+    """Result of building a single month, tracking partial failures for safe retry."""
+
+    path: Optional[Path]
+    total_clips: int
+    failed_files: List[str]
+
+
 def probe_video(filepath: Path, ffprobe_bin: str = "ffprobe") -> VideoProbeInfo:
     """Inspect video duration, display dimensions (respecting rotation), and audio presence."""
     cmd = [
@@ -306,6 +315,7 @@ class VideoGenerator:
             ffmpeg_bin=ffmpeg_bin,
         )
         self.fingerprint = config.render_fingerprint(self.encoder.name)
+        self.month_fingerprint = config.month_fingerprint(self.encoder.name)
         self.caption_font = find_system_font(bold=False)
 
     # --- Filter & command builders (pure, testable) ---
@@ -835,15 +845,13 @@ class VideoGenerator:
 
     # --- High-level month & full-year orchestration ---
 
-    def build_month(
+    def _active_tasks_for_month(
         self,
         month: int,
         assignments: Dict[str, List[Dict[str, Any]]],
-    ) -> Optional[Path]:
-        """Render all active clips for a month in parallel and concatenate into month_XX.mp4."""
+    ) -> List[Tuple[int, str, Dict[str, Any]]]:
         prefix = f"{self.config.year}-{month:02d}-"
         month_dates = sorted(d for d in assignments.keys() if d.startswith(prefix))
-
         tasks: List[Tuple[int, str, Dict[str, Any]]] = []
         seq = 0
         for date_str in month_dates:
@@ -852,10 +860,23 @@ class VideoGenerator:
                     continue
                 tasks.append((seq, date_str, item))
                 seq += 1
+        return tasks
+
+    def build_month(
+        self,
+        month: int,
+        assignments: Dict[str, List[Dict[str, Any]]],
+    ) -> MonthBuildResult:
+        """Render all active clips for a month in parallel and concatenate into month_XX.mp4."""
+        tasks = self._active_tasks_for_month(month, assignments)
+        month_out = self.config.month_video_file(month)
 
         if not tasks:
+            if month_out.exists():
+                month_out.unlink()
+                logging.info(f"🗑️  Eliminado video obsoleto de mes vacío: {month_out.name}")
             logging.info(f"⏭️  {MONTH_NAMES[month - 1]}: sin clips activos, omitiendo.")
-            return None
+            return MonthBuildResult(path=None, total_clips=0, failed_files=[])
 
         logging.info(
             f"\n{'=' * 60}\n📅 {MONTH_NAMES[month - 1]} {self.config.year} — {len(tasks)} clips "
@@ -874,6 +895,7 @@ class VideoGenerator:
 
         # Parallel clip rendering
         rendered: Dict[int, Path] = {}
+        failed_files: List[str] = []
         workers = self.config.effective_workers()
         completed = 0
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -887,14 +909,26 @@ class VideoGenerator:
                 clip_path = fut.result()
                 if clip_path:
                     rendered[idx] = clip_path
+                else:
+                    failed_files.append(fname)
                 if completed % 10 == 0 or completed == len(tasks):
                     logging.info(f"   Progreso {MONTH_NAMES[month - 1]}: {completed}/{len(tasks)} clips listos")
 
+        if failed_files:
+            logging.warning(
+                f"⚠️  {MONTH_NAMES[month - 1]}: {len(failed_files)} clip(s) fallaron ({', '.join(failed_files[:5])}). "
+                f"El mes NO se marcará como completo para reintentar en la siguiente ejecución."
+            )
+
+        if not rendered:
+            if month_out.exists():
+                month_out.unlink()
+            return MonthBuildResult(path=None, total_clips=len(tasks), failed_files=failed_files)
+
         ordered_clips = [separator_clip] + [rendered[i] for i in sorted(rendered.keys())]
-        month_out = self.config.month_video_file(month)
         logging.info(f"🔗 Ensamblando {month_out.name} ({len(ordered_clips) - 1} clips) con -c copy...")
         self.concatenate_clips(ordered_clips, month_out)
-        return month_out
+        return MonthBuildResult(path=month_out, total_clips=len(tasks), failed_files=failed_files)
 
     def build_year(
         self,
@@ -909,7 +943,7 @@ class VideoGenerator:
             )
 
         checkpoint = CheckpointManager(self.config.checkpoint_file)
-        checkpoint.sync_fingerprint(self.fingerprint)
+        checkpoint.sync_fingerprint(self.month_fingerprint)
 
         if months_to_force:
             checkpoint.invalidate_months(months_to_force)
@@ -920,6 +954,7 @@ class VideoGenerator:
 
         stats = compute_stats(assignments, self.config)
         final_segments: List[Path] = []
+        all_failed_files: List[str] = []
 
         # Optional Intro card
         if self.config.intro_enabled:
@@ -938,15 +973,28 @@ class VideoGenerator:
         # Build or reuse each month
         for month in range(1, 13):
             month_out = self.config.month_video_file(month)
+            has_active = bool(self._active_tasks_for_month(month, assignments))
+
+            if not has_active:
+                if month_out.exists():
+                    month_out.unlink()
+                    logging.info(f"🗑️  Eliminado video obsoleto de mes vacío: {month_out.name}")
+                if checkpoint.is_month_complete(month):
+                    checkpoint.invalidate_months([month])
+                continue
+
             if checkpoint.is_month_complete(month) and month_out.exists():
                 logging.info(f"✅ {MONTH_NAMES[month - 1]}: reutilizando {month_out.name}")
                 final_segments.append(month_out)
                 continue
 
-            built = self.build_month(month, assignments)
-            if built is not None:
-                final_segments.append(built)
-                checkpoint.mark_month_complete(month)
+            res = self.build_month(month, assignments)
+            if res.failed_files:
+                all_failed_files.extend(res.failed_files)
+            if res.path is not None:
+                final_segments.append(res.path)
+                if not res.failed_files:
+                    checkpoint.mark_month_complete(month)
 
         # Optional Outro card
         if self.config.outro_enabled:
@@ -975,7 +1023,13 @@ class VideoGenerator:
             f"\n{'=' * 60}\n🎬 CONCATENANDO VIDEO FINAL ({len(final_segments)} segmentos)\n{'=' * 60}"
         )
         final_path = self.concatenate_clips(final_segments, self.config.final_video_file)
-        checkpoint.mark_all_complete()
+        if not all_failed_files:
+            checkpoint.mark_all_complete()
+        else:
+            logging.warning(
+                f"⚠️  Video ensamblado con {len(all_failed_files)} clip(s) fallido(s). "
+                f"Vuelve a ejecutar `build` para reintentar automáticamente los meses pendientes."
+            )
 
         if clean_temp and self.config.temp_dir.exists():
             shutil.rmtree(self.config.temp_dir, ignore_errors=True)

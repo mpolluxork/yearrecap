@@ -45,7 +45,42 @@ Genera automáticamente un video conmemorativo de todo tu año a partir de tus f
 
 ---
 
-## Flujo de uso paso a paso (ejemplo 2026)
+## Modo Wizard Web — YearRecap Studio (Recomendado) 🖥️
+
+No necesitas recordar comandos de terminal. Lanza el Wizard completo en tu navegador con:
+
+```bash
+python recap.py ui --year 2026
+```
+
+*(Si quieres usarlo desde tu celular o laptop en la misma red Wi-Fi de casa, lánzalo en tu PC Linux con protección por clave:)*
+```bash
+python recap.py ui --year 2026 --host 0.0.0.0 --pin TU_CLAVE
+```
+
+El Wizard te guía en **5 pasos**:
+1. **Importar y Escanear**: importa tu `.zip` del álbum de Google Fotos directo desde `~/Descargas` (en streaming para ZIPs de varios GB, leyendo metadatos `.json` de Google Takeout y omitiendo duplicados exactos por SHA-256) o arrastra fotos de WhatsApp / sueltas.
+2. **Curar y Validar**: calendario interactivo, filtro por origen (`google_fotos`, `whatsapp`, `sueltas`) y fechas dudosas, drag & drop, excluir clips y elegir el segundo exacto de cada video (`⏱ Usar actual`).
+3. **Estilo y Ajustes**: edita `config.json` visualmente con vista previa en vivo de tu Intro, separadores de mes y Outro.
+4. **Generar Video**: renderiza todo el año o solo meses marcados con progreso en vivo (SSE), botón cancelar y reproductor embebido.
+5. **Música y Final**: pega tus 12 URLs de YouTube (o sube MP3s locales), descarga con `yt-dlp`, ajusta el ducking y descarga tu video final.
+
+### Acceso directo con doble clic en Linux (`.desktop`)
+Puedes crear `~/.local/share/applications/yearrecap.desktop`:
+```ini
+[Desktop Entry]
+Name=YearRecap Studio
+Comment=Generador de video conmemorativo anual
+Exec=/ruta/a/tu/yearrecap/venv/bin/python /ruta/a/tu/yearrecap/recap.py ui
+Path=/ruta/a/tu/yearrecap
+Terminal=true
+Type=Application
+Categories=AudioVideo;Video;
+```
+
+---
+
+## Flujo por CLI paso a paso (ejemplo 2026)
 
 ### 1. Inicializa el workspace del año
 ```bash

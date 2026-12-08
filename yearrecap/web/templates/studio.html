@@ -1,0 +1,1261 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YearRecap Studio — {{ year }}</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
+    <style>
+        .media-card { transition: transform 0.15s ease, opacity 0.15s ease; }
+        .media-card:hover { transform: translateY(-2px); }
+        .media-preview { object-fit: cover; height: 165px; width: 100%; }
+        .excluded-card { opacity: 0.42; filter: grayscale(0.75); }
+        .step-btn.active { background: rgb(79 70 229); color: white; border-color: rgb(99 102 241); }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+    <!-- Top Studio Header -->
+    <header class="sticky top-0 z-30 bg-slate-950/95 backdrop-blur border-b border-slate-800">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-3">
+                    <span class="text-xl font-bold tracking-tight text-white">🎬 YearRecap Studio</span>
+                    <div class="flex items-center gap-1.5">
+                        <select id="yearSelect" onchange="switchYear(this.value)"
+                            class="bg-slate-900 border border-slate-700 text-white text-sm font-semibold rounded-lg px-2.5 py-1 outline-none focus:ring-2 focus:ring-indigo-500">
+                            <option value="{{ year }}">{{ year }}</option>
+                        </select>
+                        <button onclick="createNewYear()"
+                            class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium px-2.5 py-1.5 rounded-lg border border-slate-700 transition">
+                            + Nuevo año
+                        </button>
+                    </div>
+                </div>
+                <div id="doctorBadges" class="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span class="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-slate-400">Verificando entorno...</span>
+                </div>
+            </div>
+
+            <!-- 5-Step Wizard Navigation -->
+            <nav class="grid grid-cols-5 gap-2 mt-3">
+                <button onclick="goStep(1)" id="nav-step-1" class="step-btn text-xs sm:text-sm font-medium py-2 px-2 rounded-lg border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800 transition truncate">
+                    1. Importar
+                </button>
+                <button onclick="goStep(2)" id="nav-step-2" class="step-btn text-xs sm:text-sm font-medium py-2 px-2 rounded-lg border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800 transition truncate">
+                    2. Curar
+                </button>
+                <button onclick="goStep(3)" id="nav-step-3" class="step-btn text-xs sm:text-sm font-medium py-2 px-2 rounded-lg border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800 transition truncate">
+                    3. Estilo
+                </button>
+                <button onclick="goStep(4)" id="nav-step-4" class="step-btn text-xs sm:text-sm font-medium py-2 px-2 rounded-lg border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800 transition truncate">
+                    4. Generar
+                </button>
+                <button onclick="goStep(5)" id="nav-step-5" class="step-btn text-xs sm:text-sm font-medium py-2 px-2 rounded-lg border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800 transition truncate">
+                    5. Música
+                </button>
+            </nav>
+        </div>
+    </header>
+
+    <!-- Live Job Progress Banner (SSE) -->
+    <div id="jobBanner" class="hidden max-w-7xl mx-auto px-4 sm:px-6 mt-4">
+        <div class="bg-slate-900 border border-indigo-500/40 rounded-xl p-4 shadow-lg">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <div class="flex items-center gap-2">
+                    <span id="jobSpinner" class="inline-block w-2.5 h-2.5 rounded-full bg-indigo-400 animate-pulse"></span>
+                    <span id="jobStage" class="font-semibold text-sm text-white">Procesando...</span>
+                    <span id="jobDetail" class="text-xs text-slate-400"></span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span id="jobPct" class="text-xs font-mono font-bold text-indigo-300">0%</span>
+                    <button onclick="toggleJobLogs()" class="text-xs px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700">Logs</button>
+                    <button id="cancelJobBtn" onclick="cancelActiveJob()" class="text-xs px-2.5 py-1 rounded bg-rose-950 hover:bg-rose-900 text-rose-200 border border-rose-800">Cancelar</button>
+                </div>
+            </div>
+            <div class="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
+                <div id="jobBar" class="bg-indigo-500 h-2 transition-all duration-300" style="width: 0%"></div>
+            </div>
+            <pre id="jobLogs" class="hidden mt-3 bg-slate-950 border border-slate-800 rounded-lg p-3 text-[11px] font-mono text-slate-300 max-h-48 overflow-y-auto whitespace-pre-wrap"></pre>
+        </div>
+    </div>
+
+    <!-- Main Wizard Content -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 pb-20">
+
+        <!-- ============================================================= -->
+        <!-- STEP 1: IMPORTAR Y ESCANEAR -->
+        <!-- ============================================================= -->
+        <section id="step-1" class="wizard-step hidden space-y-6">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h2 class="text-2xl font-bold text-white">Paso 1 · Importar recuerdos y escanear</h2>
+                    <p class="text-sm text-slate-400">Trae tu álbum ZIP de Google Fotos, lotes de WhatsApp o fotos sueltas. Los duplicados exactos se omiten automáticamente.</p>
+                </div>
+                <button onclick="startAsyncScan()" class="bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold px-4 py-2 rounded-lg transition">
+                    🔍 Escanear carpeta input/
+                </button>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <!-- Local Google Photos ZIP Importer -->
+                <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+                    <div class="flex items-center justify-between">
+                        <h3 class="text-lg font-semibold text-white">📦 Importar ZIP de Google Fotos / Takeout</h3>
+                        <button onclick="loadLocalZips()" class="text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded border border-slate-700 text-slate-300">Actualizar</button>
+                    </div>
+                    <p class="text-xs text-slate-400">
+                        Extrae en streaming (ideal para ZIPs de varios GB), lee los archivos <code class="text-indigo-300">.json</code> de fechas de Google Fotos y evita duplicados.
+                    </p>
+
+                    <div class="flex gap-2">
+                        <input id="customZipPath" type="text" placeholder="/home/tu_usuario/Descargas/Recap2026.zip"
+                            class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 flex-grow outline-none focus:border-indigo-500">
+                        <button onclick="importZipFromInput()" class="bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold px-4 py-2 rounded-lg whitespace-nowrap">
+                            Importar ZIP
+                        </button>
+                    </div>
+
+                    <div class="flex flex-wrap gap-4 text-xs text-slate-300">
+                        <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input id="zipDedup" type="checkbox" checked class="accent-indigo-500"> Deduplicar (SHA-256)
+                        </label>
+                        <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input id="zipAutoScan" type="checkbox" checked class="accent-indigo-500"> Escanear automáticamente al terminar
+                        </label>
+                    </div>
+
+                    <div>
+                        <p class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">ZIPs detectados en Descargas / Workspace</p>
+                        <div id="localZipsList" class="space-y-2 max-h-56 overflow-y-auto">
+                            <p class="text-xs text-slate-500">Buscando archivos .zip...</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Drag & Drop Upload (WhatsApp / Sueltas) -->
+                <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+                    <h3 class="text-lg font-semibold text-white">📱 Subir fotos de WhatsApp o sueltas</h3>
+                    <p class="text-xs text-slate-400">
+                        Arrastra fotos, videos o un ZIP pequeño desde tu compu (o desde el celular en tu red local).
+                    </p>
+
+                    <div class="flex items-center gap-3 text-sm">
+                        <label class="text-slate-300 text-xs font-semibold">Guardar en carpeta:</label>
+                        <select id="uploadBucket" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white outline-none">
+                            <option value="whatsapp">whatsapp</option>
+                            <option value="sueltas" selected>sueltas</option>
+                            <option value="google_fotos">google_fotos</option>
+                        </select>
+                    </div>
+
+                    <div id="dropZone"
+                        class="border-2 border-dashed border-slate-700 hover:border-indigo-500 rounded-xl p-8 text-center cursor-pointer transition bg-slate-950/60"
+                        onclick="document.getElementById('uploadInput').click()">
+                        <input id="uploadInput" type="file" multiple accept="image/*,video/*,.heic,.heif,.zip,.json" class="hidden" onchange="handleFileUpload(this.files)">
+                        <p class="text-3xl mb-2">⬆️📸</p>
+                        <p class="text-sm font-medium text-slate-200">Haz clic o arrastra archivos aquí</p>
+                        <p class="text-xs text-slate-500 mt-1">JPG, PNG, HEIC, GIF, MP4, MOV, MKV, ZIP</p>
+                    </div>
+
+                    <div class="bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs text-slate-400">
+                        <span class="font-semibold text-slate-300">Carpeta de entrada directa:</span>
+                        <code id="inputDirPath" class="block mt-1 text-indigo-300 break-all">...</code>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Step 1 Summary -->
+            <div id="step1Summary" class="bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+                <div id="step1Stats" class="flex flex-wrap gap-3 text-sm text-slate-300">
+                    <span>Cargando resumen del año...</span>
+                </div>
+                <button onclick="goStep(2)" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold px-5 py-2.5 rounded-lg transition">
+                    Siguiente: Curar y validar →
+                </button>
+            </div>
+        </section>
+
+        <!-- ============================================================= -->
+        <!-- STEP 2: CURAR Y VALIDAR -->
+        <!-- ============================================================= -->
+        <section id="step-2" class="wizard-step hidden space-y-5">
+            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 bg-slate-900 border border-slate-800 rounded-xl p-4">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h2 class="text-xl font-bold text-white">Paso 2 · Curar y validar recuerdos</h2>
+                        <span id="unsavedBadge" class="hidden text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">Sin guardar</span>
+                    </div>
+                    <div id="statsBar" class="flex flex-wrap gap-2 mt-2 text-xs text-slate-300"></div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <button onclick="toggleCalendar()" class="bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs sm:text-sm font-medium px-3 py-2 rounded-lg border border-slate-700">📅 Calendario</button>
+                    <button onclick="rescanValidator()" id="rescanBtn" class="bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs sm:text-sm font-medium px-3 py-2 rounded-lg border border-slate-700">🔄 Re-escanear</button>
+                    <button onclick="saveChanges()" id="saveBtn" class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold px-4 py-2 rounded-lg">💾 Guardar</button>
+                    <button onclick="goStep(3)" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold px-4 py-2 rounded-lg">Estilo →</button>
+                </div>
+            </div>
+
+            <!-- Filters -->
+            <div class="flex flex-wrap items-center gap-2.5">
+                <select id="monthFilter" onchange="renderGrid()" class="bg-slate-900 border border-slate-700 text-slate-100 text-sm rounded-lg px-3 py-1.5 outline-none">
+                    <option value="all">Todos los meses</option>
+                    <option value="01">Enero</option><option value="02">Febrero</option><option value="03">Marzo</option>
+                    <option value="04">Abril</option><option value="05">Mayo</option><option value="06">Junio</option>
+                    <option value="07">Julio</option><option value="08">Agosto</option><option value="09">Septiembre</option>
+                    <option value="10">Octubre</option><option value="11">Noviembre</option><option value="12">Diciembre</option>
+                </select>
+                <select id="originFilter" onchange="renderGrid()" class="bg-slate-900 border border-slate-700 text-slate-100 text-sm rounded-lg px-3 py-1.5 outline-none">
+                    <option value="all">Todos los orígenes</option>
+                </select>
+                <input id="searchInput" type="text" placeholder="Buscar archivo..." oninput="renderGrid()"
+                    class="bg-slate-900 border border-slate-700 text-slate-100 text-sm rounded-lg px-3 py-1.5 w-44 outline-none placeholder-slate-500">
+                <label class="inline-flex items-center gap-2 text-xs sm:text-sm text-amber-300 cursor-pointer bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-lg">
+                    <input id="dubiousOnly" type="checkbox" onchange="renderGrid()" class="accent-amber-500"> Solo fechas dudosas
+                </label>
+                <label class="inline-flex items-center gap-2 text-xs sm:text-sm text-slate-300 cursor-pointer bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-lg">
+                    <input id="showExcluded" type="checkbox" checked onchange="renderGrid()" class="accent-indigo-500"> Mostrar excluidos
+                </label>
+            </div>
+
+            <!-- Calendar Drawer -->
+            <div id="calendarPanel" class="hidden bg-slate-900 border border-slate-800 rounded-xl p-4">
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="font-semibold text-white">Cobertura Anual</h3>
+                    <span class="text-xs text-slate-400">Clic en un día verde para saltar a él</span>
+                </div>
+                <div id="calendarGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+            </div>
+
+            <div id="grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"></div>
+        </section>
+
+        <!-- ============================================================= -->
+        <!-- STEP 3: ESTILO Y AJUSTES -->
+        <!-- ============================================================= -->
+        <section id="step-3" class="wizard-step hidden space-y-6">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h2 class="text-2xl font-bold text-white">Paso 3 · Estilo, textos y rendimiento</h2>
+                    <p class="text-sm text-slate-400">Personaliza cómo se ve tu recap sin editar JSON a mano. Los cambios se guardan en <code class="text-indigo-300">config.json</code>.</p>
+                </div>
+                <div class="flex gap-2">
+                    <button onclick="saveConfigForm()" class="bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold px-4 py-2 rounded-lg">💾 Guardar ajustes</button>
+                    <button onclick="saveConfigForm(true)" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold px-4 py-2 rounded-lg">Guardar y Generar →</button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <!-- Settings Form -->
+                <div class="lg:col-span-2 space-y-5">
+                    <!-- Durations -->
+                    <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+                        <h3 class="font-semibold text-white mb-4">⏱️ Ritmo y duraciones (segundos)</h3>
+                        <div class="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
+                            <div>
+                                <label class="block text-xs text-slate-400 mb-1">Foto (seg)</label>
+                                <input id="cfg_photo_duration" type="number" step="0.05" min="0.2" max="5" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white">
+                            </div>
+                            <div>
+                                <label class="block text-xs text-slate-400 mb-1">Video (seg)</label>
+                                <input id="cfg_video_duration" type="number" step="0.05" min="0.3" max="10" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white">
+                            </div>
+                            <div>
+                                <label class="block text-xs text-slate-400 mb-1">GIF máx (seg)</label>
+                                <input id="cfg_gif_max_duration" type="number" step="0.05" min="0.3" max="10" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white">
+                            </div>
+                            <div>
+                                <label class="block text-xs text-slate-400 mb-1">Separador mes</label>
+                                <input id="cfg_month_separator_duration" type="number" step="0.1" min="0.5" max="5" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white">
+                            </div>
+                            <div>
+                                <label class="block text-xs text-slate-400 mb-1">Fade (seg)</label>
+                                <input id="cfg_fade_duration" type="number" step="0.05" min="0" max="2" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white">
+                            </div>
+                            <div>
+                                <label class="block text-xs text-slate-400 mb-1">Calidad (CRF)</label>
+                                <input id="cfg_crf" type="number" step="1" min="14" max="30" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Visuals -->
+                    <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+                        <h3 class="font-semibold text-white">🎨 Estética y efectos</h3>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+                            <div>
+                                <label class="block text-xs text-slate-400 mb-1">Fondo vertical</label>
+                                <select id="cfg_background_mode" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white">
+                                    <option value="blur">Difuminado (Blur)</option>
+                                    <option value="black">Barras negras</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs text-slate-400 mb-1">Curva Ken Burns</label>
+                                <select id="cfg_ken_burns_easing" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white">
+                                    <option value="ease_in_out">Suave (ease_in_out)</option>
+                                    <option value="linear">Lineal</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs text-slate-400 mb-1">Posición fecha</label>
+                                <select id="cfg_date_caption_position" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white">
+                                    <option value="bottom_right">Abajo derecha</option>
+                                    <option value="bottom_left">Abajo izquierda</option>
+                                    <option value="top_right">Arriba derecha</option>
+                                    <option value="top_left">Arriba izquierda</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="flex flex-wrap gap-5 text-xs text-slate-200 pt-1">
+                            <label class="inline-flex items-center gap-2"><input id="cfg_ken_burns_enabled" type="checkbox" class="accent-indigo-500"> Activar Ken Burns</label>
+                            <label class="inline-flex items-center gap-2"><input id="cfg_date_caption_enabled" type="checkbox" class="accent-indigo-500"> Mostrar fecha en clips</label>
+                            <label class="inline-flex items-center gap-2"><input id="cfg_preserve_video_audio" type="checkbox" class="accent-indigo-500"> Conservar audio original de videos</label>
+                            <label class="inline-flex items-center gap-2"><input id="cfg_month_separator_show_year" type="checkbox" onchange="refreshCardPreview()" class="accent-indigo-500"> Mostrar año en separadores</label>
+                        </div>
+                    </div>
+
+                    <!-- Intro & Outro -->
+                    <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+                        <h3 class="font-semibold text-white">✨ Intro y Outro del año</h3>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                            <div class="space-y-2">
+                                <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-200">
+                                    <input id="cfg_intro_enabled" type="checkbox" class="accent-indigo-500"> Incluir Intro
+                                </label>
+                                <input id="cfg_intro_title" type="text" placeholder="Título intro" oninput="refreshCardPreview()" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white">
+                                <input id="cfg_intro_subtitle" type="text" placeholder="Subtítulo intro" oninput="refreshCardPreview()" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white">
+                            </div>
+                            <div class="space-y-2">
+                                <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-200">
+                                    <input id="cfg_outro_enabled" type="checkbox" class="accent-indigo-500"> Incluir Outro
+                                </label>
+                                <input id="cfg_outro_title" type="text" placeholder="Título outro" oninput="refreshCardPreview()" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white">
+                                <input id="cfg_outro_subtitle" type="text" placeholder="Subtítulo outro" oninput="refreshCardPreview()" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white">
+                                <label class="inline-flex items-center gap-2 text-xs text-slate-300">
+                                    <input id="cfg_outro_show_stats" type="checkbox" onchange="refreshCardPreview()" class="accent-indigo-500"> Mostrar estadísticas (días · recuerdos)
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Hardware -->
+                    <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+                        <h3 class="font-semibold text-white mb-3">🚀 Rendimiento (Linux / Windows)</h3>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                            <div>
+                                <label class="block text-xs text-slate-400 mb-1">Encoder de video</label>
+                                <select id="cfg_video_encoder" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white">
+                                    <option value="auto">Automático (GPU si hay, si no CPU)</option>
+                                    <option value="nvenc">NVIDIA (NVENC)</option>
+                                    <option value="vaapi">Linux Intel/AMD (VAAPI)</option>
+                                    <option value="qsv">Intel QuickSync (QSV)</option>
+                                    <option value="cpu">CPU (libx264)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs text-slate-400 mb-1">Workers paralelos (0 = auto)</label>
+                                <input id="cfg_max_workers" type="number" min="0" max="16" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Live Card Preview -->
+                <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 h-fit sticky top-32 space-y-3">
+                    <h3 class="font-semibold text-white">👁️ Vista previa en vivo</h3>
+                    <div class="flex gap-1.5">
+                        <button onclick="setPreviewKind('intro')" id="prev-btn-intro" class="flex-1 text-xs py-1.5 rounded-lg bg-indigo-600 text-white font-medium">Intro</button>
+                        <button onclick="setPreviewKind('month')" id="prev-btn-month" class="flex-1 text-xs py-1.5 rounded-lg bg-slate-800 text-slate-300 font-medium">Mes</button>
+                        <button onclick="setPreviewKind('outro')" id="prev-btn-outro" class="flex-1 text-xs py-1.5 rounded-lg bg-slate-800 text-slate-300 font-medium">Outro</button>
+                    </div>
+                    <img id="cardPreviewImg" src="" alt="Vista previa" class="w-full rounded-lg border border-slate-700 aspect-video object-cover bg-black">
+                    <p class="text-xs text-slate-400">Generada en tiempo real con Pillow usando tus textos actuales.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============================================================= -->
+        <!-- STEP 4: GENERAR VIDEO -->
+        <!-- ============================================================= -->
+        <section id="step-4" class="wizard-step hidden space-y-6">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h2 class="text-2xl font-bold text-white">Paso 4 · Generar video</h2>
+                    <p class="text-sm text-slate-400">Renderiza solo los meses pendientes o marca meses específicos para regenerarlos rápido.</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <label class="inline-flex items-center gap-1.5 text-xs text-slate-300 bg-slate-900 border border-slate-800 px-3 py-2 rounded-lg">
+                        <input id="buildRescan" type="checkbox" class="accent-indigo-500"> Re-escanear antes
+                    </label>
+                    <button onclick="startBuild(false)" class="bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold px-4 py-2 rounded-lg">
+                        🎬 Generar pendientes / todo
+                    </button>
+                    <button onclick="startBuild(true)" class="bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-medium px-4 py-2 rounded-lg border border-slate-700">
+                        🔄 Regenerar marcados
+                    </button>
+                    <button onclick="goStep(5)" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold px-4 py-2 rounded-lg">
+                        Música →
+                    </button>
+                </div>
+            </div>
+
+            <!-- 12 Months Grid -->
+            <div id="buildMonthsGrid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3"></div>
+
+            <!-- Embedded Video Player -->
+            <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h3 id="buildPlayerTitle" class="font-semibold text-white">🎥 Reproductor de vista previa</h3>
+                    <div id="buildFinalBadges" class="flex gap-2"></div>
+                </div>
+                <div id="buildPlayerWrap" class="bg-black rounded-xl overflow-hidden border border-slate-800 flex items-center justify-center min-h-[260px]">
+                    <p class="text-sm text-slate-500">Aún no hay video generado para este año.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============================================================= -->
+        <!-- STEP 5: MÚSICA Y VIDEO FINAL -->
+        <!-- ============================================================= -->
+        <section id="step-5" class="wizard-step hidden space-y-6">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h2 class="text-2xl font-bold text-white">Paso 5 · Música mensual y exportación final</h2>
+                    <p class="text-sm text-slate-400">Asigna una canción por mes (URL de YouTube o sube tu propio MP3/M4A) y mezcla con ducking automático.</p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <button onclick="saveAudioUrls()" class="bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-medium px-4 py-2 rounded-lg border border-slate-700">💾 Guardar URLs</button>
+                    <button onclick="startDownloadAudio()" class="bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold px-4 py-2 rounded-lg">⬇️ Descargar con yt-dlp</button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <!-- 12 Month Tracks -->
+                <div class="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2.5">
+                    <h3 class="font-semibold text-white mb-2">🎵 Canciones por mes (01–12)</h3>
+                    <div id="audioTracksList" class="space-y-2"></div>
+                </div>
+
+                <!-- Mix Controls & Final Output -->
+                <div class="space-y-5">
+                    <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+                        <h3 class="font-semibold text-white">🎛️ Mezcla de audio</h3>
+                        <div>
+                            <label class="block text-xs text-slate-400 mb-1">Modo de mezcla</label>
+                            <select id="mix_mode" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white">
+                                <option value="duck">Ducking automático (baja música en voces)</option>
+                                <option value="blend">Blend (mezcla a volumen constante)</option>
+                                <option value="music_only">Solo música (silencia clips)</option>
+                            </select>
+                        </div>
+                        <div class="space-y-2 text-xs">
+                            <div>
+                                <div class="flex justify-between text-slate-300"><span>Volumen música</span><span id="lbl_music_vol">0.85</span></div>
+                                <input id="mix_music_vol" type="range" min="0.1" max="1.5" step="0.05" value="0.85" oninput="document.getElementById('lbl_music_vol').textContent=this.value" class="w-full accent-indigo-500">
+                            </div>
+                            <div>
+                                <div class="flex justify-between text-slate-300"><span>Volumen audio original de videos</span><span id="lbl_video_vol">1.00</span></div>
+                                <input id="mix_video_vol" type="range" min="0.1" max="1.5" step="0.05" value="1.0" oninput="document.getElementById('lbl_video_vol').textContent=this.value" class="w-full accent-indigo-500">
+                            </div>
+                            <div>
+                                <div class="flex justify-between text-slate-300"><span>Crossfade entre meses (s)</span><span id="lbl_crossfade">1.0</span></div>
+                                <input id="mix_crossfade" type="range" min="0.2" max="4.0" step="0.1" value="1.0" oninput="document.getElementById('lbl_crossfade').textContent=this.value" class="w-full accent-indigo-500">
+                            </div>
+                        </div>
+                        <button onclick="startAudioMix()" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold py-2.5 rounded-lg shadow transition">
+                            ✨ Mezclar y generar video final
+                        </button>
+                    </div>
+
+                    <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+                        <h3 class="font-semibold text-white">🏆 Video final con música</h3>
+                        <div id="finalAudioPlayerWrap" class="bg-black rounded-lg border border-slate-800 min-h-[160px] flex items-center justify-center overflow-hidden">
+                            <p class="text-xs text-slate-500 px-4 text-center">Genera la mezcla para ver y descargar tu video final aquí.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Toast -->
+    <div id="toast" class="hidden fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-2xl text-sm border"></div>
+
+    <script>
+        const MONTH_NAMES = [
+            "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+            "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
+        ];
+
+        let currentYear = {{ year }};
+        let currentStep = {{ initial_step }};
+        let mediaData = {};
+        let dirty = false;
+        let previewKind = 'intro';
+        let previewTimer = null;
+        let activeJobId = null;
+        let activeEventSource = null;
+
+        function escHtml(s) {
+            return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        function showToast(msg, isError = false) {
+            const t = document.getElementById('toast');
+            t.textContent = msg;
+            t.className = `fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-2xl text-sm border ${
+                isError ? 'bg-rose-950 border-rose-700 text-rose-100' : 'bg-emerald-950 border-emerald-700 text-emerald-100'
+            }`;
+            clearTimeout(window._toastTimer);
+            window._toastTimer = setTimeout(() => t.classList.add('hidden'), 4500);
+        }
+
+        function setDirty(val) {
+            dirty = val;
+            document.getElementById('unsavedBadge').classList.toggle('hidden', !val);
+        }
+
+        // ------------------------------------------------------------------
+        // Navigation & Years & Doctor
+        // ------------------------------------------------------------------
+        function goStep(step) {
+            currentStep = step;
+            for (let i = 1; i <= 5; i++) {
+                document.getElementById(`step-${i}`).classList.toggle('hidden', i !== step);
+                document.getElementById(`nav-step-${i}`).classList.toggle('active', i === step);
+            }
+            if (step === 1) { loadLocalZips(); loadData(true); }
+            if (step === 2) { loadData(false); }
+            if (step === 3) { loadConfigForm(); }
+            if (step === 4) { loadBuildStatus(); }
+            if (step === 5) { loadAudioStatus(); }
+        }
+
+        async function loadDoctor() {
+            try {
+                const d = await (await fetch('/api/doctor')).json();
+                const ffBadge = d.ffmpeg
+                    ? `<span class="px-2 py-1 rounded bg-emerald-950/70 border border-emerald-800 text-emerald-300">FFmpeg ✓</span>`
+                    : `<span class="px-2 py-1 rounded bg-rose-950/70 border border-rose-800 text-rose-300">FFmpeg ✗</span>`;
+                const encBadge = d.ffmpeg
+                    ? `<span class="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-indigo-300">${d.encoder_hardware ? '🚀 ' : '💻 '}${d.encoder}</span>`
+                    : '';
+                const ytBadge = d.yt_dlp
+                    ? `<span class="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300">yt-dlp ✓</span>`
+                    : `<span class="px-2 py-1 rounded bg-amber-950/60 border border-amber-800 text-amber-300">yt-dlp ✗</span>`;
+                document.getElementById('doctorBadges').innerHTML = ffBadge + encBadge + ytBadge;
+            } catch (e) {}
+        }
+
+        async function loadYears() {
+            const res = await (await fetch('/api/years')).json();
+            const sel = document.getElementById('yearSelect');
+            sel.innerHTML = res.years.map(y => `<option value="${y}" ${y === currentYear ? 'selected' : ''}>${y}</option>`).join('');
+        }
+
+        async function createNewYear() {
+            const raw = prompt('¿Qué año quieres inicializar? (ej. 2026)', String(new Date().getFullYear()));
+            if (!raw) return;
+            const year = parseInt(raw, 10);
+            if (isNaN(year) || year < 2000 || year > 2100) return showToast('Año inválido', true);
+            const res = await (await fetch('/api/years', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ year })
+            })).json();
+            if (res.status === 'success') {
+                currentYear = year;
+                await loadYears();
+                showToast(`Workspace ${year} inicializado`);
+                goStep(1);
+            } else {
+                showToast(res.message || 'Error creando año', true);
+            }
+        }
+
+        function switchYear(newYear) {
+            if (dirty && !confirm('Tienes cambios sin guardar en el validador. ¿Cambiar de año de todos modos?')) {
+                document.getElementById('yearSelect').value = currentYear;
+                return;
+            }
+            currentYear = parseInt(newYear, 10);
+            setDirty(false);
+            document.title = `YearRecap Studio — ${currentYear}`;
+            goStep(currentStep);
+            checkExistingActiveJob();
+        }
+
+        // ------------------------------------------------------------------
+        // SSE Background Job Streaming
+        // ------------------------------------------------------------------
+        function attachJobStream(job) {
+            if (!job || !job.id) return;
+            activeJobId = job.id;
+            const banner = document.getElementById('jobBanner');
+            banner.classList.remove('hidden');
+            renderJobState(job);
+
+            if (activeEventSource) { activeEventSource.close(); activeEventSource = null; }
+            const es = new EventSource(`/api/jobs/${job.id}/stream`);
+            activeEventSource = es;
+
+            es.onmessage = (ev) => {
+                try {
+                    const data = JSON.parse(ev.data);
+                    renderJobState(data);
+                    if (['completed', 'failed', 'cancelled'].includes(data.status)) {
+                        es.close();
+                        activeEventSource = null;
+                        activeJobId = null;
+                        onJobFinished(data);
+                    }
+                } catch (err) { console.error(err); }
+            };
+            es.onerror = () => {
+                es.close();
+                activeEventSource = null;
+            };
+        }
+
+        function renderJobState(job) {
+            document.getElementById('jobStage').textContent = `${job.stage || job.kind}`;
+            document.getElementById('jobDetail').textContent = job.detail || '';
+            document.getElementById('jobPct').textContent = `${job.percent || 0}%`;
+            document.getElementById('jobBar').style.width = `${job.percent || 0}%`;
+            document.getElementById('jobLogs').textContent = (job.logs || []).join('\n');
+            const running = !['completed', 'failed', 'cancelled'].includes(job.status);
+            document.getElementById('cancelJobBtn').classList.toggle('hidden', !running);
+            document.getElementById('jobSpinner').className = running
+                ? 'inline-block w-2.5 h-2.5 rounded-full bg-indigo-400 animate-pulse'
+                : (job.status === 'completed' ? 'inline-block w-2.5 h-2.5 rounded-full bg-emerald-400' : 'inline-block w-2.5 h-2.5 rounded-full bg-rose-400');
+        }
+
+        function onJobFinished(job) {
+            if (job.status === 'completed') {
+                showToast(`✅ ${job.kind} completado`);
+            } else if (job.status === 'cancelled') {
+                showToast('⚠️ Tarea cancelada', true);
+            } else {
+                showToast(`❌ Error: ${job.error || 'fallo en tarea'}`, true);
+            }
+            if (currentStep === 1) { loadLocalZips(); loadData(true); }
+            if (currentStep === 2) { loadData(false); }
+            if (currentStep === 4) { loadBuildStatus(); }
+            if (currentStep === 5) { loadAudioStatus(); }
+        }
+
+        function toggleJobLogs() {
+            document.getElementById('jobLogs').classList.toggle('hidden');
+        }
+
+        async function cancelActiveJob() {
+            if (!activeJobId) return;
+            await fetch(`/api/jobs/${activeJobId}/cancel`, { method: 'POST' });
+        }
+
+        async function checkExistingActiveJob() {
+            const res = await (await fetch(`/api/build/status?year=${currentYear}`)).json();
+            if (res.active_job) attachJobStream(res.active_job);
+        }
+
+        // ------------------------------------------------------------------
+        // STEP 1: Import & Scan
+        // ------------------------------------------------------------------
+        async function loadLocalZips() {
+            const res = await (await fetch(`/api/import/local-zips?year=${currentYear}`)).json();
+            document.getElementById('inputDirPath').textContent = res.input_dir;
+            const list = document.getElementById('localZipsList');
+            if (!res.zips.length) {
+                list.innerHTML = `<p class="text-xs text-slate-500">No se encontraron archivos .zip en Descargas. Puedes pegar la ruta arriba o arrastrar archivos a la derecha.</p>`;
+                return;
+            }
+            list.innerHTML = res.zips.map(z => `
+                <div class="flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-lg p-2.5">
+                    <div class="min-w-0">
+                        <p class="text-xs font-medium text-slate-200 truncate" title="${escHtml(z.path)}">${escHtml(z.name)}</p>
+                        <p class="text-[11px] text-slate-500">${z.size_mb} MB · ${z.modified}</p>
+                    </div>
+                    <button onclick="importZipPath(${JSON.stringify(z.path).replace(/"/g, '&quot;')})"
+                        class="text-xs bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-3 py-1.5 rounded-lg whitespace-nowrap">
+                        Importar
+                    </button>
+                </div>
+            `).join('');
+        }
+
+        function importZipFromInput() {
+            const p = document.getElementById('customZipPath').value.trim();
+            if (!p) return showToast('Escribe la ruta de un archivo .zip', true);
+            importZipPath(p);
+        }
+
+        async function importZipPath(zipPath) {
+            const res = await (await fetch('/api/import/zip', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    year: currentYear,
+                    zip_path: zipPath,
+                    bucket: 'google_fotos',
+                    deduplicate: document.getElementById('zipDedup').checked,
+                    auto_scan: document.getElementById('zipAutoScan').checked
+                })
+            })).json();
+            if (res.status === 'started') {
+                attachJobStream(res.job);
+            } else {
+                showToast(res.message || 'Error importando ZIP', true);
+            }
+        }
+
+        async function handleFileUpload(fileList) {
+            if (!fileList || !fileList.length) return;
+            const fd = new FormData();
+            fd.append('year', currentYear);
+            fd.append('bucket', document.getElementById('uploadBucket').value);
+            fd.append('deduplicate', 'true');
+            fd.append('auto_scan', 'true');
+            for (const f of fileList) fd.append('files', f);
+
+            showToast(`Subiendo ${fileList.length} archivo(s)...`);
+            try {
+                const res = await (await fetch('/api/import/upload', { method: 'POST', body: fd })).json();
+                if (res.status === 'success') {
+                    const imp = res.import;
+                    showToast(`✅ +${imp.extracted} importados (${imp.duplicates_skipped} duplicados omitidos)`);
+                    loadData(true);
+                } else {
+                    showToast(res.message || 'Error subiendo archivos', true);
+                }
+            } catch (e) {
+                showToast('Error de red al subir archivos', true);
+            } finally {
+                document.getElementById('uploadInput').value = '';
+            }
+        }
+
+        async function startAsyncScan() {
+            const res = await (await fetch('/api/scan', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ year: currentYear })
+            })).json();
+            if (res.status === 'started') attachJobStream(res.job);
+            else showToast(res.message || 'No se pudo iniciar escaneo', true);
+        }
+
+        // Drag & drop events
+        const dz = document.getElementById('dropZone');
+        dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('border-indigo-400', 'bg-indigo-950/30'); });
+        dz.addEventListener('dragleave', () => dz.classList.remove('border-indigo-400', 'bg-indigo-950/30'));
+        dz.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dz.classList.remove('border-indigo-400', 'bg-indigo-950/30');
+            handleFileUpload(e.dataTransfer.files);
+        });
+
+        // ------------------------------------------------------------------
+        // STEP 2: Validator
+        // ------------------------------------------------------------------
+        async function loadData(summaryOnly = false) {
+            const payload = await (await fetch(`/api/data?year=${currentYear}`)).json();
+            mediaData = payload.assignments || {};
+            const st = payload.stats;
+
+            document.getElementById('step1Stats').innerHTML = `
+                <span>📅 <strong class="text-white">${st.days_covered}</strong>/${st.total_days_in_year} días (${st.coverage_pct}%)</span>
+                <span>🎬 <strong class="text-white">${st.active_clips}</strong> clips activos (~${st.estimated_duration_formatted})</span>
+                <span class="${st.dubious_dates > 0 ? 'text-amber-300' : ''}">⚠️ <strong>${st.dubious_dates}</strong> fechas dudosas</span>
+            `;
+
+            const origSel = document.getElementById('originFilter');
+            const prevOrig = origSel.value;
+            origSel.innerHTML = `<option value="all">Todos los orígenes</option>` +
+                (payload.origins || []).map(o => `<option value="${o}">${o}</option>`).join('');
+            if ([...origSel.options].some(o => o.value === prevOrig)) origSel.value = prevOrig;
+
+            renderStats(st);
+            if (!summaryOnly) {
+                renderCalendar();
+                renderGrid();
+            }
+        }
+
+        function computeLocalStats() {
+            let days = 0, active = 0, excluded = 0, dubious = 0;
+            Object.entries(mediaData).forEach(([date, items]) => {
+                if (!date.startsWith(`${currentYear}-`)) return;
+                let dayActive = 0;
+                items.forEach(item => {
+                    if (item.excluded) { excluded++; return; }
+                    dayActive++; active++;
+                    if (item.source === 'file_mtime' && !item.manual_date) dubious++;
+                });
+                if (dayActive > 0) days++;
+            });
+            const isLeap = (currentYear % 4 === 0 && currentYear % 100 !== 0) || (currentYear % 400 === 0);
+            return { days, totalDays: isLeap ? 366 : 365, active, excluded, dubious };
+        }
+
+        function renderStats(serverStats = null) {
+            const s = computeLocalStats();
+            const estText = serverStats ? ` · ~${serverStats.estimated_duration_formatted}` : '';
+            document.getElementById('statsBar').innerHTML = `
+                <span class="bg-slate-950 border border-slate-800 px-2.5 py-1 rounded-md">📅 <strong class="text-white">${s.days}</strong>/${s.totalDays} días</span>
+                <span class="bg-slate-950 border border-slate-800 px-2.5 py-1 rounded-md">🎬 <strong class="text-white">${s.active}</strong> activos${estText}</span>
+                <span class="bg-slate-950 border ${s.dubious > 0 ? 'border-amber-500/40 text-amber-300' : 'border-slate-800'} px-2.5 py-1 rounded-md">⚠️ <strong>${s.dubious}</strong> dudosas</span>
+                <span class="bg-slate-950 border border-slate-800 px-2.5 py-1 rounded-md">🚫 <strong>${s.excluded}</strong> excluidos</span>
+            `;
+        }
+
+        function toggleCalendar() {
+            const panel = document.getElementById('calendarPanel');
+            panel.classList.toggle('hidden');
+            if (!panel.classList.contains('hidden')) renderCalendar();
+        }
+
+        function renderCalendar() {
+            const container = document.getElementById('calendarGrid');
+            container.innerHTML = '';
+            for (let m = 1; m <= 12; m++) {
+                const daysInMonth = new Date(currentYear, m, 0).getDate();
+                let cells = '';
+                for (let d = 1; d <= daysInMonth; d++) {
+                    const key = `${currentYear}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                    const activeCount = (mediaData[key] || []).filter(i => !i.excluded).length;
+                    const cls = activeCount > 0 ? 'bg-emerald-500/80 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer' : 'bg-slate-800/70 text-slate-500';
+                    const clickAttr = activeCount > 0 ? `onclick="jumpToDate('${key}')"` : '';
+                    cells += `<div ${clickAttr} title="${key}: ${activeCount} clip(s)" class="h-6 rounded text-[11px] flex items-center justify-center ${cls}">${d}</div>`;
+                }
+                const box = document.createElement('div');
+                box.className = 'bg-slate-950/70 border border-slate-800 rounded-lg p-2.5';
+                box.innerHTML = `<div class="text-xs font-semibold text-slate-200 mb-1.5">${MONTH_NAMES[m - 1]}</div><div class="grid grid-cols-7 gap-1">${cells}</div>`;
+                container.appendChild(box);
+            }
+        }
+
+        function jumpToDate(dateKey) {
+            document.getElementById('monthFilter').value = dateKey.split('-')[1];
+            document.getElementById('originFilter').value = 'all';
+            document.getElementById('dubiousOnly').checked = false;
+            document.getElementById('searchInput').value = '';
+            renderGrid();
+            const el = document.getElementById(`day-${dateKey}`);
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+
+        function sourceBadge(item) {
+            const src = item.manual_date ? 'manual' : (item.source || 'unknown');
+            const map = {
+                manual: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40',
+                google_photos_json: 'bg-violet-500/20 text-violet-300 border-violet-500/40',
+                exif: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+                filename: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                video_metadata: 'bg-teal-500/20 text-teal-300 border-teal-500/40',
+                file_mtime: 'bg-amber-500/20 text-amber-300 border-amber-500/50',
+            };
+            const label = src === 'google_photos_json' ? 'gphotos' : src;
+            return `<span class="text-[10px] font-mono px-1.5 py-0.5 rounded border ${map[src] || 'bg-slate-800 text-slate-300 border-slate-700'}">${label}</span>`;
+        }
+
+        function renderGrid() {
+            const scrollY = window.scrollY;
+            const grid = document.getElementById('grid');
+            grid.innerHTML = '';
+
+            const monthFilter = document.getElementById('monthFilter').value;
+            const originFilter = document.getElementById('originFilter').value;
+            const dubiousOnly = document.getElementById('dubiousOnly').checked;
+            const showExcluded = document.getElementById('showExcluded').checked;
+            const query = document.getElementById('searchInput').value.trim().toLowerCase();
+
+            let renderedDays = 0;
+            Object.keys(mediaData).sort().forEach(date => {
+                if (monthFilter !== 'all' && date.split('-')[1] !== monthFilter) return;
+                const entries = (mediaData[date] || [])
+                    .map((item, idx) => ({ item, idx }))
+                    .filter(({ item }) => {
+                        if (!showExcluded && item.excluded) return false;
+                        if (originFilter !== 'all' && (item.origin || 'raiz') !== originFilter) return false;
+                        if (dubiousOnly && !(item.source === 'file_mtime' && !item.manual_date)) return false;
+                        if (query && !(item.filename || '').toLowerCase().includes(query)) return false;
+                        return true;
+                    });
+                if (!entries.length) return;
+                renderedDays++;
+
+                const card = document.createElement('div');
+                card.id = `day-${date}`;
+                card.className = 'bg-slate-900 rounded-xl border border-slate-800 overflow-hidden flex flex-col';
+                const label = new Date(date + 'T12:00:00').toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' });
+                card.innerHTML = `
+                    <div class="px-3.5 py-2.5 border-b border-slate-800 flex justify-between items-center">
+                        <h3 class="font-semibold text-sm text-white capitalize">${label}</h3>
+                        <span class="text-xs font-mono text-slate-400">${date}</span>
+                    </div>
+                    <div class="p-3 space-y-3 flex-grow sortable-list" data-date="${date}">
+                        ${entries.map(({ item, idx }) => renderMediaItem(item, date, idx)).join('')}
+                    </div>
+                `;
+                grid.appendChild(card);
+
+                if (!dubiousOnly && showExcluded && originFilter === 'all' && !query) {
+                    new Sortable(card.querySelector('.sortable-list'), {
+                        animation: 150, handle: '.drag-handle', ghostClass: 'opacity-40',
+                        onEnd: (evt) => {
+                            if (evt.oldIndex === evt.newIndex) return;
+                            const d = evt.to.getAttribute('data-date');
+                            const [moved] = mediaData[d].splice(evt.oldIndex, 1);
+                            mediaData[d].splice(evt.newIndex, 0, moved);
+                            setDirty(true);
+                            renderGrid();
+                        }
+                    });
+                }
+            });
+
+            if (renderedDays === 0) {
+                grid.innerHTML = `<div class="col-span-full text-center py-16 text-slate-500">No hay recuerdos para mostrar. Ve al Paso 1 para importar o escanear archivos.</div>`;
+            }
+            window.scrollTo({ top: scrollY });
+        }
+
+        function renderMediaItem(item, date, index) {
+            const p = encodeURIComponent(item.filepath);
+            const url = `/media?year=${currentYear}&path=${p}`;
+            const vidId = `vid-${date}-${index}`;
+            const mediaHtml = item.type === 'video'
+                ? `<video id="${vidId}" src="${url}" class="media-preview rounded-lg bg-black" controls preload="metadata"></video>`
+                : `<img src="${url}" class="media-preview rounded-lg bg-slate-950" loading="lazy">`;
+
+            const startHtml = item.type === 'video' ? `
+                <div class="flex items-center gap-1.5 mt-2">
+                    <label class="text-[11px] text-slate-400">Inicio (s):</label>
+                    <input type="number" step="0.1" min="0" placeholder="auto" value="${item.clip_start ?? ''}"
+                        onchange="setClipStart('${date}', ${index}, this.value)"
+                        class="bg-slate-950 border border-slate-700 rounded px-2 py-0.5 text-xs text-slate-100 w-16 outline-none">
+                    <button type="button" onclick="captureVideoTime('${vidId}', '${date}', ${index})"
+                        class="text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-200 px-2 py-0.5 rounded border border-slate-700">⏱ Usar actual</button>
+                </div>` : '';
+
+            return `
+                <div class="media-card bg-slate-950/70 border border-slate-800 rounded-lg p-2.5 ${item.excluded ? 'excluded-card' : ''}">
+                    ${mediaHtml}
+                    <div class="mt-2">
+                        <div class="flex items-center gap-1.5 mb-1.5">
+                            <span class="drag-handle cursor-grab text-slate-500 text-xs select-none">⋮⋮</span>
+                            <p class="text-xs text-slate-300 truncate flex-grow" title="${escHtml(item.filename)}">${escHtml(item.filename)}</p>
+                            ${sourceBadge(item)}
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            <input type="date" value="${date}" onchange="moveItem('${date}', ${index}, this.value)"
+                                class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100 flex-grow outline-none">
+                            <button type="button" onclick="toggleExclude('${date}', ${index})"
+                                class="text-xs px-2 py-1 rounded border ${item.excluded ? 'bg-emerald-900/40 border-emerald-700 text-emerald-300' : 'bg-rose-950/60 border-rose-800 text-rose-300'}">
+                                ${item.excluded ? 'Restaurar' : 'Excluir'}
+                            </button>
+                        </div>
+                        ${startHtml}
+                    </div>
+                </div>`;
+        }
+
+        function moveItem(oldDate, index, newDate) {
+            if (!newDate || oldDate === newDate) return;
+            const item = mediaData[oldDate][index];
+            mediaData[oldDate].splice(index, 1);
+            if (!mediaData[oldDate].length) delete mediaData[oldDate];
+            item.manual_date = true; item.source = 'manual';
+            item.date = item.date ? (newDate + item.date.substring(10)) : (newDate + 'T12:00:00');
+            if (!mediaData[newDate]) mediaData[newDate] = [];
+            mediaData[newDate].push(item);
+            setDirty(true); renderStats(); renderCalendar(); renderGrid();
+        }
+
+        function toggleExclude(date, index) {
+            mediaData[date][index].excluded = !mediaData[date][index].excluded;
+            setDirty(true); renderStats(); renderCalendar(); renderGrid();
+        }
+
+        function setClipStart(date, index, val) {
+            const parsed = parseFloat(val);
+            mediaData[date][index].clip_start = (val === '' || isNaN(parsed) || parsed < 0) ? null : Math.round(parsed * 10) / 10;
+            setDirty(true);
+        }
+
+        function captureVideoTime(vidId, date, index) {
+            const v = document.getElementById(vidId);
+            if (!v) return;
+            const sec = Math.round(v.currentTime * 10) / 10;
+            mediaData[date][index].clip_start = sec;
+            setDirty(true); renderGrid(); showToast(`Inicio fijado en ${sec}s`);
+        }
+
+        async function rescanValidator() {
+            if (dirty && !confirm('Tienes cambios sin guardar. ¿Continuar?')) return;
+            const res = await (await fetch('/api/rescan', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ year: currentYear })
+            })).json();
+            if (res.status === 'success') {
+                mediaData = res.assignments; setDirty(false);
+                renderStats(res.stats); renderCalendar(); renderGrid();
+                showToast(`Escaneo listo: +${res.added} nuevos, -${res.removed} eliminados`);
+            } else showToast(res.message || 'Error escaneando', true);
+        }
+
+        async function saveChanges() {
+            const res = await (await fetch('/api/save', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ year: currentYear, assignments: mediaData })
+            })).json();
+            if (res.status === 'success') {
+                setDirty(false); renderStats(res.stats);
+                const mTxt = res.changed_months?.length ? ` (meses modificados: ${res.changed_months.join(', ')})` : '';
+                showToast(`¡Guardado!${mTxt}`);
+            } else showToast(res.message || 'Error al guardar', true);
+        }
+
+        // ------------------------------------------------------------------
+        // STEP 3: Config & Live Card Preview
+        // ------------------------------------------------------------------
+        const CFG_FIELDS = [
+            'photo_duration', 'video_duration', 'gif_max_duration', 'month_separator_duration',
+            'fade_duration', 'crf', 'background_mode', 'ken_burns_easing', 'date_caption_position',
+            'ken_burns_enabled', 'date_caption_enabled', 'preserve_video_audio',
+            'month_separator_show_year', 'intro_enabled', 'intro_title', 'intro_subtitle',
+            'outro_enabled', 'outro_title', 'outro_subtitle', 'outro_show_stats',
+            'video_encoder', 'max_workers'
+        ];
+
+        async function loadConfigForm() {
+            const { config } = await (await fetch(`/api/config?year=${currentYear}`)).json();
+            CFG_FIELDS.forEach(k => {
+                const el = document.getElementById(`cfg_${k}`);
+                if (!el) return;
+                if (el.type === 'checkbox') el.checked = Boolean(config[k]);
+                else el.value = config[k] ?? '';
+            });
+            refreshCardPreview();
+        }
+
+        async function saveConfigForm(goNext = false) {
+            const cfg = {};
+            CFG_FIELDS.forEach(k => {
+                const el = document.getElementById(`cfg_${k}`);
+                if (!el) return;
+                cfg[k] = el.type === 'checkbox' ? el.checked : el.value;
+            });
+            const res = await (await fetch('/api/config', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ year: currentYear, config: cfg })
+            })).json();
+            if (res.status === 'success') {
+                showToast('✅ Configuración guardada');
+                if (goNext) goStep(4);
+            } else showToast(res.message || 'Error guardando ajustes', true);
+        }
+
+        function setPreviewKind(kind) {
+            previewKind = kind;
+            ['intro', 'month', 'outro'].forEach(k => {
+                document.getElementById(`prev-btn-${k}`).className = k === kind
+                    ? 'flex-1 text-xs py-1.5 rounded-lg bg-indigo-600 text-white font-medium'
+                    : 'flex-1 text-xs py-1.5 rounded-lg bg-slate-800 text-slate-300 font-medium';
+            });
+            refreshCardPreview();
+        }
+
+        function refreshCardPreview() {
+            clearTimeout(previewTimer);
+            previewTimer = setTimeout(() => {
+                const params = new URLSearchParams({ year: currentYear, kind: previewKind, _t: Date.now() });
+                if (previewKind === 'intro') {
+                    params.set('title', document.getElementById('cfg_intro_title').value);
+                    params.set('subtitle', document.getElementById('cfg_intro_subtitle').value);
+                } else if (previewKind === 'outro') {
+                    params.set('title', document.getElementById('cfg_outro_title').value);
+                    params.set('subtitle', document.getElementById('cfg_outro_subtitle').value);
+                    params.set('show_stats', document.getElementById('cfg_outro_show_stats').checked);
+                } else {
+                    params.set('month', '1');
+                    params.set('show_year', document.getElementById('cfg_month_separator_show_year').checked);
+                }
+                document.getElementById('cardPreviewImg').src = `/api/preview/card?${params.toString()}`;
+            }, 180);
+        }
+
+        // ------------------------------------------------------------------
+        // STEP 4: Build Video
+        // ------------------------------------------------------------------
+        async function loadBuildStatus() {
+            const st = await (await fetch(`/api/build/status?year=${currentYear}`)).json();
+            if (st.active_job && !activeJobId) attachJobStream(st.active_job);
+
+            document.getElementById('buildMonthsGrid').innerHTML = st.months.map(m => {
+                const badge = m.active_clips === 0
+                    ? `<span class="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-500">Vacío</span>`
+                    : (m.is_complete
+                        ? `<span class="text-[11px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">Listo · ${m.size_mb} MB</span>`
+                        : `<span class="text-[11px] px-2 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800">Pendiente</span>`);
+                const playBtn = m.has_video
+                    ? `<button onclick="playBuildVideo('${m.video_url}', '${m.name} ${currentYear}')" class="text-xs bg-slate-800 hover:bg-slate-700 px-2 py-1 rounded text-indigo-300 border border-slate-700">▶ Ver</button>`
+                    : '';
+                return `
+                    <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 flex flex-col justify-between gap-2">
+                        <div class="flex items-center justify-between gap-1">
+                            <label class="inline-flex items-center gap-2 cursor-pointer">
+                                <input type="checkbox" value="${m.month}" class="build-month-cb accent-indigo-500" ${m.active_clips === 0 ? 'disabled' : ''}>
+                                <span class="text-sm font-semibold text-white">${m.name}</span>
+                            </label>
+                            ${badge}
+                        </div>
+                        <div class="flex items-center justify-between text-xs text-slate-400">
+                            <span>${m.active_clips} clips · ${m.days_covered} días</span>
+                            ${playBtn}
+                        </div>
+                    </div>`;
+            }).join('');
+
+            const badges = [];
+            if (st.final_video.exists) {
+                badges.push(`<button onclick="playBuildVideo('${st.final_video.url}', '${st.final_video.name}')" class="text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1 rounded-lg">▶ Ver ${st.final_video.name} (${st.final_video.size_mb} MB)</button>`);
+                playBuildVideo(st.final_video.url, st.final_video.name);
+            } else {
+                document.getElementById('buildPlayerWrap').innerHTML = `<p class="text-sm text-slate-500 py-10">Aún no hay video generado para ${currentYear}.</p>`;
+            }
+            document.getElementById('buildFinalBadges').innerHTML = badges.join('');
+        }
+
+        function playBuildVideo(url, title) {
+            document.getElementById('buildPlayerTitle').textContent = `🎥 ${title}`;
+            document.getElementById('buildPlayerWrap').innerHTML = `
+                <video src="${url}?_t=${Date.now()}" controls class="w-full max-h-[480px] bg-black"></video>`;
+        }
+
+        async function startBuild(onlyChecked) {
+            const months = onlyChecked
+                ? [...document.querySelectorAll('.build-month-cb:checked')].map(el => parseInt(el.value, 10))
+                : null;
+            if (onlyChecked && (!months || !months.length)) {
+                return showToast('Marca al menos un mes para regenerar', true);
+            }
+            const res = await (await fetch('/api/build', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    year: currentYear,
+                    months,
+                    rescan: document.getElementById('buildRescan').checked
+                })
+            })).json();
+            if (res.status === 'started') attachJobStream(res.job);
+            else showToast(res.message || 'No se pudo iniciar el render', true);
+        }
+
+        // ------------------------------------------------------------------
+        // STEP 5: Audio & Final Export
+        // ------------------------------------------------------------------
+        async function loadAudioStatus() {
+            const st = await (await fetch(`/api/audio/status?year=${currentYear}`)).json();
+            document.getElementById('mix_mode').value = st.mix_config.audio_mix_mode;
+            document.getElementById('mix_music_vol').value = st.mix_config.music_volume;
+            document.getElementById('lbl_music_vol').textContent = st.mix_config.music_volume;
+            document.getElementById('mix_video_vol').value = st.mix_config.video_audio_volume;
+            document.getElementById('lbl_video_vol').textContent = st.mix_config.video_audio_volume;
+            document.getElementById('mix_crossfade').value = st.mix_config.audio_crossfade;
+            document.getElementById('lbl_crossfade').textContent = st.mix_config.audio_crossfade;
+
+            document.getElementById('audioTracksList').innerHTML = st.tracks.map(t => `
+                <div class="bg-slate-950 border border-slate-800 rounded-lg p-2.5 space-y-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="w-24 text-xs font-semibold text-white">${String(t.month).padStart(2, '0')} · ${t.name}</span>
+                        <input id="audio-url-${t.month}" type="url" value="${t.url || ''}" placeholder="https://www.youtube.com/watch?v=..."
+                            class="bg-slate-900 border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-100 flex-grow min-w-[200px] outline-none focus:border-indigo-500">
+                        <label class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1 rounded border border-slate-700 cursor-pointer">
+                            Subir MP3
+                            <input type="file" accept=".mp3,.m4a,.wav,.flac,.ogg,.opus,.aac" class="hidden" onchange="uploadMonthAudio(${t.month}, this.files[0])">
+                        </label>
+                        ${t.has_file
+                            ? `<span class="text-[11px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">✓ ${t.filename}</span>`
+                            : `<span class="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-500">Pendiente</span>`}
+                    </div>
+                    ${t.has_file ? `<audio src="${t.audio_url}?_t=${Date.now()}" controls class="w-full h-8"></audio>` : ''}
+                </div>
+            `).join('');
+
+            const wrap = document.getElementById('finalAudioPlayerWrap');
+            if (st.final_video_with_audio.exists) {
+                const v = st.final_video_with_audio;
+                wrap.innerHTML = `
+                    <div class="w-full space-y-2 p-2">
+                        <video src="${v.url}?_t=${Date.now()}" controls class="w-full rounded-lg bg-black"></video>
+                        <a href="${v.url}" download="${v.name}" class="block text-center bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold py-2 rounded-lg">
+                            ⬇️ Descargar ${v.name} (${v.size_mb} MB)
+                        </a>
+                    </div>`;
+            } else {
+                wrap.innerHTML = `<p class="text-xs text-slate-500 px-4 py-8 text-center">Genera la mezcla para ver y descargar tu video final aquí.</p>`;
+            }
+        }
+
+        async function saveAudioUrls() {
+            const urls = {};
+            for (let m = 1; m <= 12; m++) {
+                const val = document.getElementById(`audio-url-${m}`).value.trim();
+                if (val) urls[m] = val;
+            }
+            const res = await (await fetch('/api/audio/urls', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ year: currentYear, urls })
+            })).json();
+            if (res.status === 'success') showToast(`✅ ${res.saved_count} URL(s) guardadas en urls.txt`);
+            else showToast(res.message || 'Error guardando URLs', true);
+        }
+
+        async function uploadMonthAudio(month, file) {
+            if (!file) return;
+            const fd = new FormData();
+            fd.append('year', currentYear);
+            fd.append('month', month);
+            fd.append('file', file);
+            const res = await (await fetch('/api/audio/upload', { method: 'POST', body: fd })).json();
+            if (res.status === 'success') {
+                showToast(`🎵 Audio del mes ${month} guardado como ${res.filename}`);
+                loadAudioStatus();
+            } else showToast(res.message || 'Error subiendo audio', true);
+        }
+
+        async function startDownloadAudio() {
+            await saveAudioUrls();
+            const res = await (await fetch('/api/audio/download', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ year: currentYear })
+            })).json();
+            if (res.status === 'started') attachJobStream(res.job);
+            else showToast(res.message || 'No se pudo iniciar descarga', true);
+        }
+
+        async function startAudioMix() {
+            const res = await (await fetch('/api/audio/mix', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    year: currentYear,
+                    audio_mix_mode: document.getElementById('mix_mode').value,
+                    music_volume: parseFloat(document.getElementById('mix_music_vol').value),
+                    video_audio_volume: parseFloat(document.getElementById('mix_video_vol').value),
+                    audio_crossfade: parseFloat(document.getElementById('mix_crossfade').value),
+                })
+            })).json();
+            if (res.status === 'started') attachJobStream(res.job);
+            else showToast(res.message || 'No se pudo iniciar la mezcla', true);
+        }
+
+        window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+        // Boot
+        (async function boot() {
+            await Promise.all([loadDoctor(), loadYears()]);
+            goStep(currentStep);
+            checkExistingActiveJob();
+        })();
+    </script>
+</body>
+</html>

@@ -236,19 +236,95 @@ def extract_date_from_filename(filename: str) -> Optional[datetime]:
     return None
 
 
+def find_google_photos_json(filepath: Path) -> Optional[Path]:
+    """
+    Locate a Google Photos / Takeout JSON metadata sidecar for `filepath`.
+    Handles classic (`IMG.jpg.json`), modern (`IMG.jpg.supplemental-metadata.json`),
+    numbered duplicate (`IMG(1).jpg` -> `IMG.jpg(1).json`), and truncated 46-char names.
+    """
+    parent = filepath.parent
+    name = filepath.name
+    stem = filepath.stem
+    suffix = filepath.suffix
+
+    # 1. Exact standard candidates
+    candidates = [
+        parent / f"{name}.json",
+        parent / f"{name}.supplemental-metadata.json",
+        parent / f"{name}.suppl.json",
+    ]
+
+    # 2. Google Takeout numbered duplicate quirk: "photo(1).jpg" -> "photo.jpg(1).json"
+    m_dup = re.match(r"^(.*)\((\d+)\)$", stem)
+    if m_dup:
+        base, num = m_dup.group(1), m_dup.group(2)
+        candidates.extend(
+            [
+                parent / f"{base}{suffix}({num}).json",
+                parent / f"{base}{suffix}.supplemental-metadata({num}).json",
+                parent / f"{base}{suffix}.suppl({num}).json",
+            ]
+        )
+
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+
+    # 3. Truncated Takeout sidecar fallback (Google truncates long filenames around 46 chars)
+    prefix_short = name[:38].lower()
+    if len(prefix_short) >= 12 and parent.is_dir():
+        try:
+            for p in parent.iterdir():
+                if p.is_file() and p.suffix.lower() == ".json":
+                    if p.name.lower().startswith(prefix_short):
+                        return p
+        except OSError:
+            pass
+    return None
+
+
+def get_google_photos_json_date(filepath: Path | str) -> Optional[datetime]:
+    """Extract capture timestamp (`photoTakenTime` / `creationTime`) from Google Photos JSON sidecar."""
+    sidecar = find_google_photos_json(Path(filepath))
+    if sidecar is None:
+        return None
+    try:
+        with open(sidecar, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        for field_name in ("photoTakenTime", "creationTime"):
+            raw_ts = data.get(field_name, {}).get("timestamp")
+            if raw_ts is not None:
+                ts = int(str(raw_ts).strip())
+                if ts > 0:
+                    dt = datetime.fromtimestamp(ts)
+                    if 2000 <= dt.year <= 2035:
+                        return dt
+    except Exception as exc:
+        logging.debug(f"Error leyendo Google Photos JSON {sidecar.name}: {exc}")
+    return None
+
+
+def infer_origin_from_relpath(relpath: str) -> str:
+    """Infer user-facing source bucket ('google_fotos', 'whatsapp', 'sueltas', etc.) from relative path."""
+    parts = Path(relpath).parts
+    if len(parts) >= 2:
+        return parts[0]
+    return "raiz"
+
+
 def get_media_date(filepath: Path | str, target_year: int) -> Tuple[datetime, str]:
     """
     Determine the most reliable capture date for a media file.
     Priority:
-      1. If both filename & metadata fall in target_year: pick the earlier one
-         (preferring the one with non-midnight time if they fall on the same date).
-      2. If only one falls in target_year, use it.
-      3. Otherwise use whichever exists (filename -> metadata -> file_mtime).
+      1. Google Photos Takeout JSON sidecar (`photoTakenTime`) if present and valid.
+      2. Compare filename vs EXIF/video metadata (preferring target_year and earlier/more precise).
+      3. Fallback to file modification time (`file_mtime`).
     """
     path = Path(filepath)
     ext = path.suffix.lower()
 
     date_filename = extract_date_from_filename(path.name)
+    date_gjson = get_google_photos_json_date(path)
     date_meta: Optional[datetime] = None
     meta_source = "metadata"
 
@@ -258,6 +334,15 @@ def get_media_date(filepath: Path | str, target_year: int) -> Tuple[datetime, st
     elif ext in SUPPORTED_VIDEO_FORMATS:
         date_meta = get_video_metadata_date(path)
         meta_source = "video_metadata"
+
+    # If EXIF/video metadata is missing (common for WhatsApp/downloaded media), use Google Photos JSON
+    if date_meta is None and date_gjson is not None:
+        date_meta = date_gjson
+        meta_source = "google_photos_json"
+    elif date_gjson is not None and date_gjson.year == target_year:
+        if date_meta is None or date_meta.year != target_year or date_gjson < date_meta:
+            date_meta = date_gjson
+            meta_source = "google_photos_json"
 
     fn_valid = date_filename is not None and date_filename.year == target_year
     meta_valid = date_meta is not None and date_meta.year == target_year
@@ -373,6 +458,7 @@ def _save_scan_cache(cache: Dict[str, Dict[str, Any]], cache_file: Path) -> None
 def sync_assignments(
     config: RecapConfig,
     force_rescan: bool = False,
+    progress_cb: Optional[Any] = None,
 ) -> Tuple[Dict[str, List[Dict[str, Any]]], ScanSummary]:
     """
     Incrementally sync input_dir with media_assignment.json:
@@ -410,6 +496,7 @@ def sync_assignments(
                 normalized.setdefault("manual_date", False)
                 normalized.setdefault("excluded", False)
                 normalized.setdefault("clip_start", None)
+                normalized["origin"] = infer_origin_from_relpath(rel)
                 merged[date_key].append(normalized)
                 known_relpaths.add(rel)
                 summary.preserved_existing += 1
@@ -445,6 +532,8 @@ def sync_assignments(
             return rel, abs_path, None, "error"
 
     if new_relpaths:
+        if progress_cb:
+            progress_cb(15, "Analizando fechas", f"Analizando {len(new_relpaths)} archivo(s) nuevos...")
         workers = min(8, max(2, os.cpu_count() or 2))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             results = list(pool.map(_inspect, new_relpaths))
@@ -467,6 +556,7 @@ def sync_assignments(
                     "type": get_media_type(abs_path),
                     "date": dt.isoformat(),
                     "source": src,
+                    "origin": infer_origin_from_relpath(rel),
                     "manual_date": False,
                     "excluded": False,
                     "clip_start": None,

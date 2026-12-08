@@ -35,6 +35,7 @@ from yearrecap.audio import (
 from yearrecap.checkpoint import CheckpointManager
 from yearrecap.config import RecapConfig, find_system_font, setup_logging
 from yearrecap.hardware import detect_encoder
+from yearrecap.importer import import_zip_archive
 from yearrecap.media import HEIF_SUPPORTED, sync_assignments
 from yearrecap.reports import write_reports
 from yearrecap.video import VideoGenerator
@@ -143,10 +144,49 @@ def cmd_scan(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ui(args: argparse.Namespace) -> int:
+    cfg = _load_cfg(args)
+    setup_logging(cfg.log_level)
+    run_validator(
+        cfg,
+        host=args.host,
+        port=args.port,
+        debug=args.debug,
+        pin=args.pin,
+        initial_step=1,
+        open_browser=not args.no_browser,
+    )
+    return 0
+
+
+def cmd_import_zip(args: argparse.Namespace) -> int:
+    cfg = _load_cfg(args)
+    setup_logging(cfg.log_level)
+    res = import_zip_archive(
+        args.zip_path,
+        cfg,
+        bucket=args.bucket,
+        deduplicate=not args.no_dedup,
+    )
+    print(
+        f"✅ Importado {res.source} -> {cfg.input_dir / res.bucket}: "
+        f"+{res.extracted} nuevos | {res.duplicates_skipped} duplicados omitidos | "
+        f"{res.sidecars_kept} JSON de Google Fotos"
+    )
+    if not args.no_scan:
+        assignments, summary = sync_assignments(cfg)
+        write_reports(assignments, cfg)
+        if summary.affected_months:
+            cp = CheckpointManager(cfg.checkpoint_file)
+            cp.invalidate_months(summary.affected_months)
+        print(f"📂 Escaneo actualizado: +{summary.added_new} añadidos al año {cfg.year}")
+    return 0
+
+
 def cmd_validate(args: argparse.Namespace) -> int:
     cfg = _load_cfg(args)
     setup_logging(cfg.log_level)
-    run_validator(cfg, host=args.host, port=args.port, debug=args.debug, pin=args.pin)
+    run_validator(cfg, host=args.host, port=args.port, debug=args.debug, pin=args.pin, initial_step=2)
     return 0
 
 
@@ -236,8 +276,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--force", action="store_true", help="Re-escanear todo desde cero (descarta ediciones manuales)")
     p_scan.set_defaults(func=cmd_scan)
 
+    # ui (Full 5-step Studio Wizard)
+    p_ui = sub.add_parser("ui", parents=[common], help="Abrir YearRecap Studio (Wizard web paso a paso)")
+    p_ui.add_argument("--host", default="127.0.0.1", help="Host de Flask (usa 0.0.0.0 para red local)")
+    p_ui.add_argument("--port", type=int, default=5000, help="Puerto de Flask")
+    p_ui.add_argument("--pin", help="Clave opcional (HTTP Basic Auth) para proteger el acceso en red local")
+    p_ui.add_argument("--no-browser", action="store_true", help="No abrir automáticamente el navegador")
+    p_ui.add_argument("--debug", action="store_true", help="Activar modo debug de Flask")
+    p_ui.set_defaults(func=cmd_ui)
+
+    # import-zip
+    p_zip = sub.add_parser("import-zip", parents=[common], help="Importar un ZIP de Google Fotos / Takeout con deduplicación")
+    p_zip.add_argument("zip_path", help="Ruta al archivo .zip")
+    p_zip.add_argument("--bucket", default="google_fotos", help="Subcarpeta destino en input/ (default: google_fotos)")
+    p_zip.add_argument("--no-dedup", action="store_true", help="No omitir duplicados SHA-256")
+    p_zip.add_argument("--no-scan", action="store_true", help="No ejecutar escaneo automáticamente después")
+    p_zip.set_defaults(func=cmd_import_zip)
+
     # validate
-    p_val = sub.add_parser("validate", parents=[common], help="Abrir el Validador Web en el navegador")
+    p_val = sub.add_parser("validate", parents=[common], help="Abrir el Validador Web directamente en el Paso 2")
     p_val.add_argument("--host", default="127.0.0.1", help="Host de Flask (usa 0.0.0.0 para red local)")
     p_val.add_argument("--port", type=int, default=5000, help="Puerto de Flask")
     p_val.add_argument("--pin", help="Clave opcional (HTTP Basic Auth) para proteger el acceso en red local")

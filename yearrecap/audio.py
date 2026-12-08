@@ -21,10 +21,12 @@ import random
 import re
 import shutil
 import subprocess
+import threading
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from .config import MONTH_NAMES, RecapConfig
+from .jobs import JobCancelledError
 
 
 SUPPORTED_AUDIO_EXTS = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".aac"}
@@ -53,7 +55,52 @@ def create_urls_template(urls_file: Path) -> Path:
     return urls_file
 
 
-def download_audio_from_urls(config: RecapConfig, force: bool = False) -> Tuple[int, int]:
+def parse_urls_file(urls_file: Path) -> Dict[int, str]:
+    """
+    Parse urls.txt into {month_num (1..12): url}.
+    Supports both explicit month prefixes (`06: https://...`) and legacy sequential lines.
+    """
+    if not urls_file.exists():
+        return {}
+    mapping: Dict[int, str] = {}
+    seq_idx = 1
+    for raw in urls_file.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = re.match(r"^(\d{1,2})\s*[:=]\s*(https?://\S+)$", line)
+        if m:
+            month_num = int(m.group(1))
+            if 1 <= month_num <= 12:
+                mapping[month_num] = m.group(2).strip()
+            continue
+        if seq_idx <= 12:
+            mapping[seq_idx] = line
+            seq_idx += 1
+    return mapping
+
+
+def save_urls_map(urls_file: Path, urls_by_month: Dict[int, str]) -> Path:
+    """Persist per-month YouTube URLs cleanly using explicit `MM: URL` format."""
+    urls_file.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        "# URLs de YouTube por mes (01..12)",
+        "# Formato: MM: https://www.youtube.com/watch?v=...",
+    ]
+    for m in range(1, 13):
+        url = (urls_by_month.get(m) or "").strip()
+        if url:
+            lines.append(f"{m:02d}: {url}")
+    urls_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return urls_file
+
+
+def download_audio_from_urls(
+    config: RecapConfig,
+    force: bool = False,
+    progress_cb: Optional[Callable[[int, str, str], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
+) -> Tuple[int, int]:
     """Download 01.mp3 .. 12.mp3 from workspace urls.txt using yt-dlp."""
     if shutil.which("yt-dlp") is None:
         raise RuntimeError(
@@ -66,32 +113,37 @@ def download_audio_from_urls(config: RecapConfig, force: bool = False) -> Tuple[
             f"No existía {config.urls_file}. Se creó una plantilla; agrega tus URLs y vuelve a correr."
         )
 
-    urls = [
-        line.strip()
-        for line in config.urls_file.read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.strip().startswith("#")
-    ]
-    if not urls:
+    url_map = parse_urls_file(config.urls_file)
+    if not url_map:
         raise ValueError(f"No hay URLs válidas en {config.urls_file}.")
 
     config.audio_dir.mkdir(parents=True, exist_ok=True)
     success = 0
     failed = 0
+    items = sorted(url_map.items())
 
-    for idx, url in enumerate(urls, start=1):
-        target_mp3 = config.audio_dir / f"{idx:02d}.mp3"
+    for pos, (month_num, url) in enumerate(items, start=1):
+        if cancel_event and cancel_event.is_set():
+            raise JobCancelledError("Descarga cancelada por el usuario.")
+
+        target_mp3 = config.audio_dir / f"{month_num:02d}.mp3"
+        pct = int(((pos - 1) / len(items)) * 100)
         if target_mp3.exists() and not force:
-            logging.info(f"[{idx}/{len(urls)}] ✓ Ya existe {target_mp3.name}, omitiendo (usa --force para re-descargar)")
+            logging.info(f"[{pos}/{len(items)}] ✓ Ya existe {target_mp3.name}, omitiendo (usa --force para re-descargar)")
+            if progress_cb:
+                progress_cb(pct, f"Descargando música ({pos}/{len(items)})", f"{target_mp3.name} ya existe")
             success += 1
             continue
 
-        logging.info(f"[{idx}/{len(urls)}] Descargando {target_mp3.name} desde {url[:65]}...")
+        logging.info(f"[{pos}/{len(items)}] Descargando {target_mp3.name} desde {url[:65]}...")
+        if progress_cb:
+            progress_cb(pct, f"Descargando {target_mp3.name} ({pos}/{len(items)})", url[:60])
         cmd = [
             "yt-dlp",
             "-x",
             "--audio-format", "mp3",
             "--audio-quality", "0",
-            "-o", str(config.audio_dir / f"{idx:02d}.%(ext)s"),
+            "-o", str(config.audio_dir / f"{month_num:02d}.%(ext)s"),
             "--no-playlist",
             "--ignore-errors",
             url,
@@ -100,9 +152,11 @@ def download_audio_from_urls(config: RecapConfig, force: bool = False) -> Tuple[
         if res.returncode == 0:
             success += 1
         else:
-            logging.error(f"  ❌ Falló la descarga #{idx}")
+            logging.error(f"  ❌ Falló la descarga del mes {month_num:02d}")
             failed += 1
 
+    if progress_cb:
+        progress_cb(100, "Descarga finalizada", f"{success} exitosos, {failed} fallidos")
     return success, failed
 
 
@@ -407,6 +461,8 @@ def add_audio_to_recap(
     config: RecapConfig,
     ffmpeg_bin: str = "ffmpeg",
     ffprobe_bin: str = "ffprobe",
+    progress_cb: Optional[Callable[[int, str, str], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> Path:
     """Build synchronized monthly soundtrack with crossfade and mix it with the final recap video."""
     video_in = config.final_video_file
@@ -418,9 +474,14 @@ def add_audio_to_recap(
     temp_audio_dir = config.temp_dir / "audio_mix"
     temp_audio_dir.mkdir(parents=True, exist_ok=True)
 
+    if progress_cb:
+        progress_cb(5, "Midiendo videos mensuales", "Calculando duración exacta por mes...")
+
     # 1. Measure each existing monthly video
     month_durations: Dict[int, float] = {}
     for m in range(1, 13):
+        if cancel_event and cancel_event.is_set():
+            raise JobCancelledError("Cancelado")
         mv = config.month_video_file(m)
         if mv.exists():
             dur = probe_media_duration(mv, ffprobe_bin)
@@ -453,9 +514,14 @@ def add_audio_to_recap(
 
     segments: List[Path] = []
     expected_total = 0.0
-    for month, target_dur, extract_dur in plan:
+    for idx, (month, target_dur, extract_dur) in enumerate(plan, start=1):
+        if cancel_event and cancel_event.is_set():
+            raise JobCancelledError("Cancelado")
         audio_file = matched_audio[month]
         seg_out = temp_audio_dir / f"seg_{month:02d}.m4a"
+        if progress_cb:
+            pct = 10 + int((idx / len(plan)) * 45)
+            progress_cb(pct, f"Preparando audio · {MONTH_NAMES[month - 1]}", f"{extract_dur:.1f}s")
         if audio_file is None:
             logging.warning(
                 f"⚠️ Sin archivo de audio para {MONTH_NAMES[month - 1]} ({month:02d}.mp3) en {config.audio_dir} — "
@@ -481,6 +547,10 @@ def add_audio_to_recap(
         expected_total += target_dur
 
     # 3. Crossfade + global fade in/out
+    if cancel_event and cancel_event.is_set():
+        raise JobCancelledError("Cancelado")
+    if progress_cb:
+        progress_cb(65, "Uniendo canciones con crossfade", f"{len(segments)} segmentos")
     soundtrack = temp_audio_dir / "soundtrack.m4a"
     cf_cmd = build_crossfade_command(
         segments,
@@ -496,6 +566,10 @@ def add_audio_to_recap(
         raise RuntimeError(f"Error al unir audios con crossfade: {res.stderr.strip()[:500]}")
 
     # 4. Merge soundtrack with video (duck / blend / music_only)
+    if cancel_event and cancel_event.is_set():
+        raise JobCancelledError("Cancelado")
+    if progress_cb:
+        progress_cb(82, "Mezclando música con video", f"Modo: {config.audio_mix_mode}")
     has_orig = video_has_audio_stream(video_in, ffprobe_bin)
     video_out = config.final_video_with_audio_file
     tmp_out = video_out.with_suffix(".tmp.mp4")
@@ -518,4 +592,6 @@ def add_audio_to_recap(
     os.replace(tmp_out, video_out)
     shutil.rmtree(temp_audio_dir, ignore_errors=True)
     logging.info(f"✨ Video con audio listo: {video_out}")
+    if progress_cb:
+        progress_cb(100, "Video con música listo", video_out.name)
     return video_out

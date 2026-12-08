@@ -19,11 +19,13 @@ import os
 import random
 import shutil
 import subprocess
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
@@ -36,6 +38,7 @@ from .config import (
     format_duration,
 )
 from .hardware import EncoderProfile, detect_encoder
+from .jobs import JobCancelledError
 from .media import load_assignments, resolve_media_path
 from .reports import compute_stats
 
@@ -636,10 +639,45 @@ class VideoGenerator:
         )
         return hashlib.sha1(key_payload.encode("utf-8")).hexdigest()[:16]
 
-    def _run_ffmpeg(self, cmd: List[str]) -> None:
-        res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode != 0:
-            raise RuntimeError(f"FFmpeg error ({res.returncode}): {res.stderr.strip()[:600]}")
+    def _run_ffmpeg(
+        self,
+        cmd: List[str],
+        cancel_event: Optional[threading.Event] = None,
+    ) -> None:
+        if cancel_event is None:
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            if res.returncode != 0:
+                raise RuntimeError(f"FFmpeg error ({res.returncode}): {res.stderr.strip()[:600]}")
+            return
+
+        if cancel_event.is_set():
+            raise JobCancelledError("Cancelado antes de ejecutar FFmpeg.")
+
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        stderr_chunks: List[str] = []
+
+        def _drain() -> None:
+            if proc.stderr:
+                stderr_chunks.append(proc.stderr.read())
+
+        t = threading.Thread(target=_drain, daemon=True)
+        t.start()
+        try:
+            while proc.poll() is None:
+                if cancel_event.is_set():
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                    raise JobCancelledError("FFmpeg cancelado por el usuario.")
+                time.sleep(0.15)
+        finally:
+            t.join(timeout=2)
+
+        if proc.returncode != 0:
+            err_txt = "".join(stderr_chunks).strip()[:600]
+            raise RuntimeError(f"FFmpeg error ({proc.returncode}): {err_txt}")
 
     def _choose_video_start(
         self,
@@ -663,8 +701,15 @@ class VideoGenerator:
         start = rng.uniform(margin, max(margin, max_start - margin))
         return start, target_duration
 
-    def render_media_clip(self, item: Dict[str, Any], date_str: str) -> Optional[Path]:
+    def render_media_clip(
+        self,
+        item: Dict[str, Any],
+        date_str: str,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> Optional[Path]:
         """Render (or retrieve from cache) a single media clip."""
+        if cancel_event and cancel_event.is_set():
+            raise JobCancelledError("Cancelado")
         abs_path = resolve_media_path(item["filepath"], self.config.input_dir)
         if not abs_path.exists():
             logging.warning(f"Archivo no encontrado, omitiendo: {abs_path}")
@@ -701,7 +746,7 @@ class VideoGenerator:
                     cmd = self.build_photo_command(
                         tmp_jpg, tmp_out, self.config.photo_duration, date_str, zoom_in
                     )
-                    self._run_ffmpeg(cmd)
+                    self._run_ffmpeg(cmd, cancel_event=cancel_event)
                 finally:
                     if tmp_jpg.exists():
                         tmp_jpg.unlink()
@@ -715,11 +760,11 @@ class VideoGenerator:
                     item.get("clip_start"),
                 )
                 cmd = self.build_video_command(abs_path, tmp_out, start, clip_dur, date_str, probe)
-                self._run_ffmpeg(cmd)
+                self._run_ffmpeg(cmd, cancel_event=cancel_event)
 
             elif mtype == "gif":
                 cmd = self.build_gif_command(abs_path, tmp_out, date_str)
-                self._run_ffmpeg(cmd)
+                self._run_ffmpeg(cmd, cancel_event=cancel_event)
 
             else:
                 logging.warning(f"Tipo de archivo no soportado: {abs_path.name}")
@@ -728,6 +773,10 @@ class VideoGenerator:
             os.replace(tmp_out, cached_path)
             return cached_path
 
+        except JobCancelledError:
+            if tmp_out.exists():
+                tmp_out.unlink()
+            raise
         except Exception as exc:
             logging.error(f"❌ Error procesando {abs_path.name}: {exc}")
             if tmp_out.exists():
@@ -866,8 +915,14 @@ class VideoGenerator:
         self,
         month: int,
         assignments: Dict[str, List[Dict[str, Any]]],
+        progress_cb: Optional[Callable[[int, str, str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+        progress_range: Tuple[int, int] = (0, 100),
     ) -> MonthBuildResult:
         """Render all active clips for a month in parallel and concatenate into month_XX.mp4."""
+        if cancel_event and cancel_event.is_set():
+            raise JobCancelledError("Cancelado")
+
         tasks = self._active_tasks_for_month(month, assignments)
         month_out = self.config.month_video_file(month)
 
@@ -878,8 +933,13 @@ class VideoGenerator:
             logging.info(f"⏭️  {MONTH_NAMES[month - 1]}: sin clips activos, omitiendo.")
             return MonthBuildResult(path=None, total_clips=0, failed_files=[])
 
+        m_name = MONTH_NAMES[month - 1]
+        p_start, p_end = progress_range
+        if progress_cb:
+            progress_cb(p_start, f"Procesando {m_name}", f"0/{len(tasks)} clips ({self.encoder.name})")
+
         logging.info(
-            f"\n{'=' * 60}\n📅 {MONTH_NAMES[month - 1]} {self.config.year} — {len(tasks)} clips "
+            f"\n{'=' * 60}\n📅 {m_name} {self.config.year} — {len(tasks)} clips "
             f"(workers={self.config.effective_workers()}, encoder={self.encoder.name})\n{'=' * 60}"
         )
 
@@ -887,7 +947,7 @@ class VideoGenerator:
         sep_subtitle = str(self.config.year) if self.config.month_separator_show_year else ""
         separator_clip = self.render_title_card(
             cache_name=f"sep_{month:02d}",
-            title=MONTH_NAMES[month - 1],
+            title=m_name,
             subtitle=sep_subtitle,
             duration=self.config.month_separator_duration,
             title_size=self.config.month_separator_font_size,
@@ -900,7 +960,12 @@ class VideoGenerator:
         completed = 0
         with ThreadPoolExecutor(max_workers=workers) as pool:
             future_map = {
-                pool.submit(self.render_media_clip, item, date_str): (idx, item["filename"])
+                pool.submit(
+                    self.render_media_clip,
+                    item,
+                    date_str,
+                    *([] if cancel_event is None else [cancel_event]),
+                ): (idx, item["filename"])
                 for idx, date_str, item in tasks
             }
             for fut in as_completed(future_map):
@@ -911,12 +976,18 @@ class VideoGenerator:
                     rendered[idx] = clip_path
                 else:
                     failed_files.append(fname)
+                if progress_cb and (completed % 3 == 0 or completed == len(tasks)):
+                    pct = p_start + int((completed / len(tasks)) * max(1, (p_end - p_start) - 1))
+                    progress_cb(pct, f"Procesando {m_name}", f"{completed}/{len(tasks)} clips listos")
                 if completed % 10 == 0 or completed == len(tasks):
-                    logging.info(f"   Progreso {MONTH_NAMES[month - 1]}: {completed}/{len(tasks)} clips listos")
+                    logging.info(f"   Progreso {m_name}: {completed}/{len(tasks)} clips listos")
+
+        if cancel_event and cancel_event.is_set():
+            raise JobCancelledError("Cancelado")
 
         if failed_files:
             logging.warning(
-                f"⚠️  {MONTH_NAMES[month - 1]}: {len(failed_files)} clip(s) fallaron ({', '.join(failed_files[:5])}). "
+                f"⚠️  {m_name}: {len(failed_files)} clip(s) fallaron ({', '.join(failed_files[:5])}). "
                 f"El mes NO se marcará como completo para reintentar en la siguiente ejecución."
             )
 
@@ -927,6 +998,8 @@ class VideoGenerator:
 
         ordered_clips = [separator_clip] + [rendered[i] for i in sorted(rendered.keys())]
         logging.info(f"🔗 Ensamblando {month_out.name} ({len(ordered_clips) - 1} clips) con -c copy...")
+        if progress_cb:
+            progress_cb(max(p_start, p_end - 1), f"Ensamblando {m_name}", f"{len(ordered_clips) - 1} clips (-c copy)")
         self.concatenate_clips(ordered_clips, month_out)
         return MonthBuildResult(path=month_out, total_clips=len(tasks), failed_files=failed_files)
 
@@ -934,6 +1007,8 @@ class VideoGenerator:
         self,
         months_to_force: Optional[List[int]] = None,
         clean_temp: bool = True,
+        progress_cb: Optional[Callable[[int, str, str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> Path:
         """Build all (or invalidated) months plus Intro/Outro into the final year video."""
         assignments = load_assignments(self.config.assignment_file)
@@ -956,9 +1031,16 @@ class VideoGenerator:
         final_segments: List[Path] = []
         all_failed_files: List[str] = []
 
+        if progress_cb:
+            progress_cb(2, "Preparando render", f"Encoder: {self.encoder.name} · Workers: {self.config.effective_workers()}")
+
         # Optional Intro card
         if self.config.intro_enabled:
+            if cancel_event and cancel_event.is_set():
+                raise JobCancelledError("Cancelado")
             logging.info(f"🎬 Generando Intro ({self.config.intro_title})...")
+            if progress_cb:
+                progress_cb(4, "Generando Intro", self.config.intro_title)
             intro_clip = self.render_title_card(
                 cache_name="intro",
                 title=self.config.intro_title,
@@ -970,10 +1052,17 @@ class VideoGenerator:
             )
             final_segments.append(intro_clip)
 
+        active_months = [m for m in range(1, 13) if self._active_tasks_for_month(m, assignments)]
+        total_active_months = max(1, len(active_months))
+        processed_idx = 0
+
         # Build or reuse each month
         for month in range(1, 13):
+            if cancel_event and cancel_event.is_set():
+                raise JobCancelledError("Cancelado")
+
             month_out = self.config.month_video_file(month)
-            has_active = bool(self._active_tasks_for_month(month, assignments))
+            has_active = month in active_months
 
             if not has_active:
                 if month_out.exists():
@@ -983,12 +1072,24 @@ class VideoGenerator:
                     checkpoint.invalidate_months([month])
                 continue
 
+            p_start = 6 + int((processed_idx / total_active_months) * 84)
+            p_end = 6 + int(((processed_idx + 1) / total_active_months) * 84)
+            processed_idx += 1
+
             if checkpoint.is_month_complete(month) and month_out.exists():
                 logging.info(f"✅ {MONTH_NAMES[month - 1]}: reutilizando {month_out.name}")
+                if progress_cb:
+                    progress_cb(p_end, f"{MONTH_NAMES[month - 1]} (caché)", f"Reutilizando {month_out.name}")
                 final_segments.append(month_out)
                 continue
 
-            res = self.build_month(month, assignments)
+            res = self.build_month(
+                month,
+                assignments,
+                progress_cb=progress_cb,
+                cancel_event=cancel_event,
+                progress_range=(p_start, p_end),
+            )
             if res.failed_files:
                 all_failed_files.extend(res.failed_files)
             if res.path is not None:
@@ -998,12 +1099,16 @@ class VideoGenerator:
 
         # Optional Outro card
         if self.config.outro_enabled:
+            if cancel_event and cancel_event.is_set():
+                raise JobCancelledError("Cancelado")
             footer = (
                 f"{stats['days_covered']} días  ·  {stats['active_clips']} recuerdos"
                 if self.config.outro_show_stats
                 else ""
             )
             logging.info(f"🎬 Generando Outro ({self.config.outro_title})...")
+            if progress_cb:
+                progress_cb(92, "Generando Outro", self.config.outro_title)
             outro_clip = self.render_title_card(
                 cache_name="outro",
                 title=self.config.outro_title,
@@ -1022,6 +1127,8 @@ class VideoGenerator:
         logging.info(
             f"\n{'=' * 60}\n🎬 CONCATENANDO VIDEO FINAL ({len(final_segments)} segmentos)\n{'=' * 60}"
         )
+        if progress_cb:
+            progress_cb(95, "Concatenando video final", f"{len(final_segments)} segmentos con -c copy")
         final_path = self.concatenate_clips(final_segments, self.config.final_video_file)
         if not all_failed_files:
             checkpoint.mark_all_complete()
@@ -1036,4 +1143,6 @@ class VideoGenerator:
             self.config.temp_dir.mkdir(parents=True, exist_ok=True)
 
         logging.info(f"✨ Video listo: {final_path}")
+        if progress_cb:
+            progress_cb(100, "Video generado", final_path.name)
         return final_path

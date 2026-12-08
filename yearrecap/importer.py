@@ -369,6 +369,7 @@ def get_default_zip_search_dirs(config: RecapConfig) -> List[Path]:
     """Return existing user download/workspace directories where Google Photos ZIPs typically live."""
     home = Path.home()
     candidates = [
+        config.project_root / "inbound",
         home / "Descargas",
         home / "Downloads",
         config.workspace_dir,

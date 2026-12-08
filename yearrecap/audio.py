@@ -21,6 +21,7 @@ import random
 import re
 import shutil
 import subprocess
+import sys
 import threading
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
@@ -145,18 +146,30 @@ def download_audio_from_urls(
             "--audio-quality", "0",
             "-o", str(config.audio_dir / f"{month_num:02d}.%(ext)s"),
             "--no-playlist",
-            "--ignore-errors",
+            "--no-update",
             url,
         ]
-        res = subprocess.run(cmd)
-        if res.returncode == 0:
+        res = subprocess.run(cmd, stderr=subprocess.PIPE, text=True)
+        if res.stderr:
+            sys.stderr.write(res.stderr)
+        # yt-dlp can exit 0 without producing a file; trust only the file on disk.
+        if res.returncode == 0 and target_mp3.is_file():
             success += 1
         else:
-            logging.error(f"  ❌ Falló la descarga del mes {month_num:02d}")
+            errors = [ln for ln in (res.stderr or "").splitlines() if ln.startswith("ERROR")]
+            reason = errors[-1] if errors else f"yt-dlp terminó con código {res.returncode} sin generar {target_mp3.name}"
+            logging.error(f"  ❌ Falló la descarga del mes {month_num:02d}: {reason}")
+            if progress_cb:
+                progress_cb(pct, f"Falló {target_mp3.name}", reason[:120])
             failed += 1
 
     if progress_cb:
         progress_cb(100, "Descarga finalizada", f"{success} exitosos, {failed} fallidos")
+    if failed and not success:
+        raise RuntimeError(
+            f"No se pudo descargar ninguna canción ({failed} fallidas). "
+            "Revisa los logs; si dice 'HTTP Error 403', actualiza yt-dlp: pip install -U yt-dlp"
+        )
     return success, failed
 
 

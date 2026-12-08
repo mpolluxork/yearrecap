@@ -298,6 +298,12 @@
                                 </select>
                             </div>
                             <div>
+                                <label class="block text-xs text-slate-400 mb-1">Zoom Ken Burns: <span id="lbl_kb_zoom" class="text-slate-200 font-mono">+12%</span></label>
+                                <input id="cfg_ken_burns_zoom_max" type="range" min="1.01" max="1.20" step="0.01" value="1.12"
+                                    oninput="updateKbZoomLabel()" class="w-full accent-indigo-500">
+                                <p class="text-[11px] text-slate-500 mt-0.5">Menos zoom = movimiento más lento</p>
+                            </div>
+                            <div>
                                 <label class="block text-xs text-slate-400 mb-1">Posición fecha</label>
                                 <select id="cfg_date_caption_position" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white">
                                     <option value="bottom_right">Abajo derecha</option>
@@ -433,7 +439,23 @@
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <!-- 12 Month Tracks -->
                 <div class="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2.5">
-                    <h3 class="font-semibold text-white mb-2">🎵 Canciones por mes (01–12)</h3>
+                    <div class="flex items-center justify-between gap-2 mb-2">
+                        <h3 class="font-semibold text-white">🎵 Canciones por mes (01–12)</h3>
+                        <button onclick="toggleUrlPaste()" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-700">📋 Pegar lista</button>
+                    </div>
+                    <div id="urlPastePanel" class="hidden bg-slate-950 border border-indigo-500/40 rounded-lg p-3 space-y-2">
+                        <p class="text-xs text-slate-400">
+                            Pega una URL por línea, en orden de Enero a Diciembre. También acepta el mes al inicio
+                            (<code class="text-indigo-300">07: https://...</code>) para llenar solo algunos meses.
+                        </p>
+                        <textarea id="urlPasteText" rows="8" spellcheck="false"
+                            placeholder="https://www.youtube.com/watch?v=...&#10;https://www.youtube.com/watch?v=...&#10;..."
+                            class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-2 text-xs font-mono text-slate-100 outline-none focus:border-indigo-500"></textarea>
+                        <div class="flex gap-2 justify-end">
+                            <button onclick="toggleUrlPaste(false)" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-700">Cancelar</button>
+                            <button onclick="applyUrlPaste()" class="text-xs bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-3 py-1.5 rounded-lg">Aplicar y guardar</button>
+                        </div>
+                    </div>
                     <div id="audioTracksList" class="space-y-2"></div>
                 </div>
 
@@ -947,8 +969,12 @@
                             ${sourceBadge(item)}
                         </div>
                         <div class="flex items-center gap-1.5">
-                            <input type="date" value="${date}" onchange="moveItem('${date}', ${index}, this.value)"
+                            <input type="date" value="${date}" min="${currentYear}-01-01" max="${currentYear}-12-31"
+                                oninput="onDateDraft(this, '${date}')"
+                                onkeydown="if (event.key === 'Enter') confirmDateMove(this, '${date}', ${index})"
                                 class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100 flex-grow outline-none">
+                            <button type="button" title="Mover a esta fecha" onclick="confirmDateMove(this.previousElementSibling, '${date}', ${index})"
+                                class="date-confirm hidden text-xs px-2 py-1 rounded border bg-indigo-600 border-indigo-500 text-white hover:bg-indigo-500">✓</button>
                             <button type="button" onclick="toggleExclude('${date}', ${index})"
                                 class="text-xs px-2 py-1 rounded border ${item.excluded ? 'bg-emerald-900/40 border-emerald-700 text-emerald-300' : 'bg-rose-950/60 border-rose-800 text-rose-300'}">
                                 ${item.excluded ? 'Restaurar' : 'Excluir'}
@@ -957,6 +983,23 @@
                         ${startHtml}
                     </div>
                 </div>`;
+        }
+
+        // Show the ✓ button only while the typed date differs from the current one;
+        // the photo is moved only on ✓ or Enter, never while typing.
+        function onDateDraft(input, oldDate) {
+            const btn = input.nextElementSibling;
+            btn.classList.toggle('hidden', !input.value || input.value === oldDate);
+        }
+
+        function confirmDateMove(input, oldDate, index) {
+            const newDate = input.value;
+            if (!newDate || newDate === oldDate) return;
+            if (!newDate.startsWith(`${currentYear}-`)) {
+                showToast(`La fecha debe ser de ${currentYear}`, true);
+                return;
+            }
+            moveItem(oldDate, index, newDate);
         }
 
         function moveItem(oldDate, index, newDate) {
@@ -1019,7 +1062,7 @@
         // ------------------------------------------------------------------
         const CFG_FIELDS = [
             'photo_duration', 'video_duration', 'gif_max_duration', 'month_separator_duration',
-            'fade_duration', 'crf', 'background_mode', 'ken_burns_easing', 'date_caption_position',
+            'fade_duration', 'crf', 'background_mode', 'ken_burns_easing', 'ken_burns_zoom_max', 'date_caption_position',
             'ken_burns_enabled', 'date_caption_enabled', 'preserve_video_audio',
             'month_separator_show_year', 'intro_enabled', 'intro_title', 'intro_subtitle',
             'outro_enabled', 'outro_title', 'outro_subtitle', 'outro_show_stats',
@@ -1034,7 +1077,13 @@
                 if (el.type === 'checkbox') el.checked = Boolean(config[k]);
                 else el.value = config[k] ?? '';
             });
+            updateKbZoomLabel();
             refreshCardPreview();
+        }
+
+        function updateKbZoomLabel() {
+            const v = parseFloat(document.getElementById('cfg_ken_burns_zoom_max').value) || 1;
+            document.getElementById('lbl_kb_zoom').textContent = `+${Math.round((v - 1) * 100)}%`;
         }
 
         async function saveConfigForm(goNext = false) {
@@ -1169,6 +1218,7 @@
             document.getElementById('mix_crossfade').value = st.mix_config.audio_crossfade;
             document.getElementById('lbl_crossfade').textContent = st.mix_config.audio_crossfade;
 
+            audioTracks = st.tracks;
             document.getElementById('audioTracksList').innerHTML = st.tracks.map(t => `
                 <div class="bg-slate-950 border border-slate-800 rounded-lg p-2.5 space-y-2">
                     <div class="flex flex-wrap items-center gap-2">
@@ -1199,6 +1249,64 @@
                     </div>`;
             } else {
                 wrap.innerHTML = `<p class="text-xs text-slate-500 px-4 py-8 text-center">Genera la mezcla para ver y descargar tu video final aquí.</p>`;
+            }
+        }
+
+        let audioTracks = [];
+
+        function toggleUrlPaste(show) {
+            const panel = document.getElementById('urlPastePanel');
+            const open = show ?? panel.classList.contains('hidden');
+            panel.classList.toggle('hidden', !open);
+            if (open) {
+                // Pre-fill with the current URLs so the list can be edited in place.
+                const lines = [];
+                for (let m = 1; m <= 12; m++) {
+                    const v = document.getElementById(`audio-url-${m}`)?.value.trim();
+                    if (v) lines.push(`${String(m).padStart(2, '0')}: ${v}`);
+                }
+                const ta = document.getElementById('urlPasteText');
+                ta.value = lines.join('\n');
+                ta.focus();
+            }
+        }
+
+        // Same rules as parse_urls_file() in audio.py: "MM: url" sets that month,
+        // a bare URL fills the next month in order; blank and "#" lines are ignored.
+        function parseUrlList(text) {
+            const urls = {};
+            let seq = 1;
+            for (const raw of text.split(/\r?\n/)) {
+                const line = raw.trim();
+                if (!line || line.startsWith('#')) continue;
+                const explicit = line.match(/^(\d{1,2})\s*[:=.\-)]\s*(https?:\/\/\S+)/);
+                if (explicit) {
+                    const m = parseInt(explicit[1], 10);
+                    if (m >= 1 && m <= 12) urls[m] = explicit[2];
+                    continue;
+                }
+                const bare = line.match(/https?:\/\/\S+/);
+                if (bare && seq <= 12) urls[seq++] = bare[0];
+            }
+            return urls;
+        }
+
+        async function applyUrlPaste() {
+            const urls = parseUrlList(document.getElementById('urlPasteText').value);
+            const months = Object.keys(urls).map(Number);
+            if (!months.length) return showToast('No encontré URLs en el texto', true);
+
+            const stale = [];
+            months.forEach(m => {
+                const input = document.getElementById(`audio-url-${m}`);
+                const track = audioTracks.find(t => t.month === m);
+                if (track?.has_file && input.value.trim() !== urls[m]) stale.push(String(m).padStart(2, '0'));
+                input.value = urls[m];
+            });
+            toggleUrlPaste(false);
+            await saveAudioUrls();
+            if (stale.length) {
+                showToast(`⚠️ Meses ${stale.join(', ')} ya tienen MP3: bórralo para que se descargue la nueva canción`, true);
             }
         }
 

@@ -95,9 +95,9 @@ class RecapConfig:
     date_caption_margin: int = 24
 
     # Original video audio + background music mixing
-    preserve_video_audio: bool = True
+    preserve_video_audio: bool = False
     video_audio_volume: float = 1.0
-    audio_mix_mode: str = "duck"  # "duck" | "blend" | "music_only"
+    audio_mix_mode: str = "music_only"  # "music_only" | "duck" | "blend"
     music_volume: float = 0.85
     duck_threshold: float = 0.02
     duck_ratio: float = 6.0

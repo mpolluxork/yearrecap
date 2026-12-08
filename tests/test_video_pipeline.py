@@ -45,7 +45,7 @@ class TestVideoPipeline(unittest.TestCase):
 
     def test_single_pass_commands_and_vaapi_integration(self):
         with TemporaryDirectory() as tmp:
-            cfg = RecapConfig(year=2026, project_root=Path(tmp))
+            cfg = RecapConfig(year=2026, project_root=Path(tmp), preserve_video_audio=True)
             enc = build_encoder_profile("h264_vaapi", crf=22)
             gen = VideoGenerator(cfg, encoder=enc)
 

@@ -121,12 +121,12 @@ python recap.py build --year 2026 --encoder nvenc   # o vaapi / cpu
 Agrega hasta 12 URLs de YouTube (Enero a Diciembre) en `recaps/2026/urls.txt` y ejecuta:
 ```bash
 python recap.py download-audio --year 2026
-python recap.py audio --year 2026 --mix duck
+python recap.py audio --year 2026
 ```
 Modos de `--mix`:
-- `duck` *(default)*: la música baja automáticamente cuando un clip de video tiene audio real.
+- `music_only` *(default)*: solo música de fondo (ideal para clips cortos de ~1.25 s).
+- `duck`: la música baja automáticamente cuando un clip de video tiene audio real (requiere activar `preserve_video_audio`).
 - `blend`: mezcla ambos audios a volumen constante.
-- `music_only`: solo música de fondo.
 
 ### Todo en un solo comando
 ```bash

@@ -443,10 +443,10 @@
                         <h3 class="font-semibold text-white">🎛️ Mezcla de audio</h3>
                         <div>
                             <label class="block text-xs text-slate-400 mb-1">Modo de mezcla</label>
-                            <select id="mix_mode" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white">
+                            <select id="mix_mode" onchange="toggleOrigVolControl()" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white">
+                                <option value="music_only">Solo música (recomendado para clips cortos)</option>
                                 <option value="duck">Ducking automático (baja música en voces)</option>
                                 <option value="blend">Blend (mezcla a volumen constante)</option>
-                                <option value="music_only">Solo música (silencia clips)</option>
                             </select>
                         </div>
                         <div class="space-y-2 text-xs">
@@ -454,7 +454,7 @@
                                 <div class="flex justify-between text-slate-300"><span>Volumen música</span><span id="lbl_music_vol">0.85</span></div>
                                 <input id="mix_music_vol" type="range" min="0.1" max="1.5" step="0.05" value="0.85" oninput="document.getElementById('lbl_music_vol').textContent=this.value" class="w-full accent-indigo-500">
                             </div>
-                            <div>
+                            <div id="origVolWrap">
                                 <div class="flex justify-between text-slate-300"><span>Volumen audio original de videos</span><span id="lbl_video_vol">1.00</span></div>
                                 <input id="mix_video_vol" type="range" min="0.1" max="1.5" step="0.05" value="1.0" oninput="document.getElementById('lbl_video_vol').textContent=this.value" class="w-full accent-indigo-500">
                             </div>
@@ -1153,9 +1153,15 @@
         // ------------------------------------------------------------------
         // STEP 5: Audio & Final Export
         // ------------------------------------------------------------------
+        function toggleOrigVolControl() {
+            const isMusicOnly = document.getElementById('mix_mode').value === 'music_only';
+            document.getElementById('origVolWrap').classList.toggle('hidden', isMusicOnly);
+        }
+
         async function loadAudioStatus() {
             const st = await (await fetch(`/api/audio/status?year=${currentYear}`)).json();
             document.getElementById('mix_mode').value = st.mix_config.audio_mix_mode;
+            toggleOrigVolControl();
             document.getElementById('mix_music_vol').value = st.mix_config.music_volume;
             document.getElementById('lbl_music_vol').textContent = st.mix_config.music_volume;
             document.getElementById('mix_video_vol').value = st.mix_config.video_audio_volume;
